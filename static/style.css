@@ -561,3 +561,44 @@ video.scan { width: 100%; border-radius: 16px; background: #000; max-height: 280
   border-bottom: 2px solid var(--line);
   background: color-mix(in srgb, var(--accent) 8%, var(--bg));
 }
+
+/* ===== Entrenamientos FitNotes ===== */
+.workout-card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 12px 14px;
+  margin-bottom: 10px;
+}
+.ex-cat {
+  display: inline-block;
+  font-size: 0.7rem;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--p) 15%, transparent);
+  color: var(--p);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.set-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.set-pill {
+  font-size: 0.76rem;
+  font-variant-numeric: tabular-nums;
+  padding: 4px 8px;
+  border-radius: 8px;
+  background: var(--card2);
+  border: 1px solid var(--line);
+  color: var(--text);
+}
+.set-pill.best {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
+  background: color-mix(in srgb, var(--accent) 12%, var(--card2));
+  color: var(--accent);
+  font-weight: 700;
+}

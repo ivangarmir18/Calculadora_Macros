@@ -62,6 +62,20 @@ CREATE TABLE IF NOT EXISTS weights (
     kg   REAL NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS workouts (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    date          TEXT NOT NULL,          -- YYYY-MM-DD
+    exercise      TEXT NOT NULL,
+    category      TEXT DEFAULT '',
+    weight        REAL DEFAULT 0,
+    weight_unit   TEXT DEFAULT 'kg',
+    reps          INTEGER DEFAULT 0,
+    distance      REAL DEFAULT 0,
+    distance_unit TEXT DEFAULT '',
+    time          TEXT DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_workouts_date ON workouts(date);
+
 CREATE TABLE IF NOT EXISTS settings (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL

@@ -26,7 +26,7 @@ import db
 DEFAULT_REPO = "ivangarmir18/Calculadora_Macros"
 DEFAULT_BRANCH = "main"
 REMOTE_DB_PATH = "data/macros.db"
-SECRET_KEYS = ("github_token", "gemini_api_key", "pin_hash", "auth_token")
+SECRET_KEYS = ("github_token", "gemini_api_key", "pin_hash", "auth_token", "api_upload_token")
 
 _lock = threading.Lock()
 _timer: threading.Timer | None = None

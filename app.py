@@ -29,6 +29,7 @@ import gemini
 import github_sync
 import off
 import pdf_report
+import workouts
 from db import get_conn, init_db
 
 try:  # opcional: solo para el código QR de "conectar el móvil"
@@ -41,7 +42,7 @@ BASE = Path(__file__).resolve().parent
 ALLOWED_EXT = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
 MEALS = ["desayuno", "comida", "merienda", "cena", "otro"]
 PROFILE_KEYS = ("sex", "age", "height", "weight", "activity", "goal", "tdee", "lbm")
-EXPORT_TABLES = ["foods", "presets", "preset_items", "entries", "weights"]
+EXPORT_TABLES = ["foods", "presets", "preset_items", "entries", "weights", "workouts"]
 
 app = Flask(__name__, static_folder="static", static_url_path="/static")
 app.config["MAX_CONTENT_LENGTH"] = 60 * 1024 * 1024  # copias de seguridad con fotos
@@ -150,7 +151,42 @@ def check_pin(stored, pin):
         return False
 
 
+def get_upload_token(conn):
+    """Obtiene el token/contraseña de API móvil desde entorno, .env o settings."""
+    tok = (os.environ.get("UPLOAD_TOKEN") or "").strip()
+    if tok:
+        return tok, "env"
+    dotenv = github_sync._read_dotenv()
+    tok = (dotenv.get("UPLOAD_TOKEN") or "").strip()
+    if tok:
+        return tok, "env"
+    tok = (get_setting(conn, "api_upload_token", "") or "").strip()
+    if tok:
+        return tok, "db"
+    return "", "none"
+
+
+def extract_request_token():
+    tok = (request.headers.get("X-Upload-Token") or "").strip()
+    if tok:
+        return tok
+    auth = (request.headers.get("Authorization") or "").strip()
+    if auth.lower().startswith("bearer "):
+        return auth[7:].strip()
+    return ""
+
+
+def has_valid_api_token(conn):
+    req_tok = extract_request_token()
+    if not req_tok:
+        return False
+    expected, _ = get_upload_token(conn)
+    return bool(expected) and hmac.compare_digest(req_tok, expected)
+
+
 def is_authed(conn):
+    if has_valid_api_token(conn):
+        return True
     if not get_setting(conn, "pin_hash"):
         return True
     tok = get_setting(conn, "auth_token")
@@ -171,6 +207,10 @@ def guard():
     if p in OPEN_PATHS or p.startswith("/static/") or p.startswith("/api/auth/"):
         return None
     with get_conn() as conn:
+        if extract_request_token():
+            if has_valid_api_token(conn):
+                return None
+            return jsonify(error="no autorizado"), 401
         if is_authed(conn):
             return None
     return jsonify(error="Acceso protegido"), 401
@@ -586,6 +626,103 @@ def delete_weight(day):
     with get_conn() as conn:
         conn.execute("DELETE FROM weights WHERE date=?", (valid_date(day),))
     return jsonify(ok=True)
+
+
+# ---------------------------------------------------------- entrenamientos (FitNotes)
+@app.post("/api/workouts/import")
+def import_workouts():
+    """Importa series desde FitNotes_Export.csv (reemplaza las fechas presentes sin duplicar)."""
+    with get_conn() as conn:
+        from_ui = request.headers.get("X-App-UI") == "1"
+        has_pin_cookie = bool(get_setting(conn, "pin_hash")) and is_authed(conn)
+        if not has_valid_api_token(conn) and not (from_ui or has_pin_cookie):
+            return jsonify(error="no autorizado"), 401
+
+        f = request.files.get("file")
+        if not f or not f.filename:
+            abort(400, "No se ha enviado el archivo CSV (campo 'file')")
+        raw_bytes = f.read()
+        if not raw_bytes:
+            abort(400, "El archivo CSV está vacío")
+        res = workouts.import_fitnotes_csv(conn, raw_bytes)
+        if res["imported"] == 0:
+            abort(400, "No se encontraron series válidas en el CSV")
+        return jsonify(ok=True, **res)
+
+
+@app.get("/api/workouts")
+def list_workouts():
+    """Devuelve los entrenamientos de un día (?date=YYYY-MM-DD) o estadísticas (?days=90)."""
+    day = request.args.get("date")
+    if day:
+        valid_date(day)
+        with get_conn() as conn:
+            raw_rows = rows(conn.execute(
+                "SELECT * FROM workouts WHERE date = ? ORDER BY id ASC", (day,)
+            ))
+            summarized = workouts.summarize_day_workouts(raw_rows)
+            return jsonify(date=day, workouts=raw_rows, **summarized)
+    try:
+        days = max(1, min(int(request.args.get("days", 90)), 3650))
+    except ValueError:
+        days = 90
+    exercise = request.args.get("exercise") or ""
+    ref_date = request.args.get("ref_date")
+    if ref_date:
+        valid_date(ref_date)
+    with get_conn() as conn:
+        return jsonify(workouts.get_workouts_stats(conn, days=days, exercise=exercise, ref_date=ref_date))
+
+
+@app.get("/api/workouts/stats")
+def workouts_stats():
+    try:
+        days = max(1, min(int(request.args.get("days", 90)), 3650))
+    except ValueError:
+        days = 90
+    exercise = request.args.get("exercise") or ""
+    ref_date = request.args.get("ref_date")
+    if ref_date:
+        valid_date(ref_date)
+    with get_conn() as conn:
+        return jsonify(workouts.get_workouts_stats(conn, days=days, exercise=exercise, ref_date=ref_date))
+
+
+@app.delete("/api/workouts")
+def delete_day_workouts():
+    day = valid_date(request.args.get("date"))
+    with get_conn() as conn:
+        conn.execute("DELETE FROM workouts WHERE date = ?", (day,))
+    return jsonify(ok=True)
+
+
+@app.get("/api/workouts/token/status")
+def upload_token_status():
+    with get_conn() as conn:
+        tok, source = get_upload_token(conn)
+        return jsonify(
+            configured=bool(tok),
+            source=source,
+            masked=github_sync.mask_token(tok),
+        )
+
+
+@app.post("/api/workouts/token")
+def save_upload_token():
+    d = request.get_json(force=True) or {}
+    tok = (d.get("token") or "").strip()
+    with get_conn() as conn:
+        if not tok:
+            conn.execute("DELETE FROM settings WHERE key='api_upload_token'")
+        else:
+            set_setting(conn, "api_upload_token", tok)
+        cur_tok, source = get_upload_token(conn)
+        return jsonify(
+            ok=True,
+            configured=bool(cur_tok),
+            source=source,
+            masked=github_sync.mask_token(cur_tok),
+        )
 
 
 # ---------------------------------------------------------------- alimentos

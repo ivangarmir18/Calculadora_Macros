@@ -49,13 +49,15 @@ const state = {
   weightDays: 14,
   weightChartMode: "days",
   weightChartDays: 90,
+  workoutDays: 90,
+  workoutExercise: "",
   foodCat: "todos",
   presetCat: "todos",
 };
 
 // ---------------------------------------------------------------------- red
 async function api(method, url, body) {
-  const opt = { method, headers: {} };
+  const opt = { method, headers: { "X-App-UI": "1" } };
   if (body instanceof FormData) opt.body = body;
   else if (body !== undefined) { opt.headers["Content-Type"] = "application/json"; opt.body = JSON.stringify(body); }
   let res;
@@ -109,6 +111,7 @@ const TABS = [
   ["presets", "zap", "Presets"],
   ["foods", "apple", "Alimentos"],
   ["weights", "gauge", "Peso"],
+  ["workouts", "dumbbell", "Entreno"],
   ["progress", "chart", "Progreso"],
   ["settings", "sliders", "Ajustes"],
 ];
@@ -120,7 +123,7 @@ function buildNav() {
 function go(tab) { state.tab = tab; buildNav(); render(); }
 function render() {
   document.body.classList.remove("locked");
-  ({ today: renderToday, presets: renderPresets, foods: renderFoods, weights: renderWeights, progress: renderProgress, settings: renderSettings })[state.tab]();
+  ({ today: renderToday, presets: renderPresets, foods: renderFoods, weights: renderWeights, workouts: renderWorkouts, progress: renderProgress, settings: renderSettings })[state.tab]();
   window.scrollTo(0, 0);
 }
 // Si la app se queda abierta toda la noche, al volver pasa a "hoy" sola
@@ -131,7 +134,10 @@ document.addEventListener("visibilitychange", () => {
 
 // ============================================================================ HOY
 async function renderToday() {
-  const d = await api("GET", `/api/day/${state.date}`);
+  const [d, wData] = await Promise.all([
+    api("GET", `/api/day/${state.date}`),
+    api("GET", `/api/workouts?date=${state.date}`).catch(() => ({ exercises: [], summary: { total_exercises: 0, total_sets: 0, total_volume: 0 } })),
+  ]);
   const isToday = state.date === isoDate(new Date());
   const label = parseISO(state.date).toLocaleDateString("es-ES", { weekday: "long", day: "numeric", month: "long" });
   const g = d.goals, t = d.totals, remaining = g.kcal - t.kcal;
@@ -153,6 +159,38 @@ async function renderToday() {
           ${e.protein || e.carbs || e.fat ? macroLine(e) : '<span class="macros">solo calorías</span>'}</div>
         <div class="kcal-tag">${r0(e.kcal)}<small>kcal</small></div></div>`).join("");
   }).join("");
+
+  const workoutBlock = (wData.exercises && wData.exercises.length) ? `
+    <div class="meal-head" style="margin-top:24px">
+      <h2>${icon("dumbbell", 16)} Entreno del día · ${wData.summary.total_sets} series · ${r0(wData.summary.total_volume)} kg vol.</h2>
+      <button class="btn small ghost" onclick="go('workouts')">${icon("chart", 14)} Analizar</button>
+    </div>
+    ${wData.exercises.map((ex) => {
+      const bs = ex.best_set;
+      const bestTxt = bs ? (bs.weight > 0 ? `Mejor: ${bs.weight} ${esc(bs.weight_unit)} × ${bs.reps}` : bs.distance > 0 ? `${bs.distance} ${esc(bs.distance_unit)}` : (bs.time || `${bs.reps} reps`)) : "";
+      return `<div class="workout-card">
+        <div class="row between">
+          <div class="grow">
+            <div class="row" style="gap:6px;margin-bottom:2px">
+              ${ex.category ? `<span class="ex-cat">${esc(ex.category)}</span>` : ""}
+              <span class="muted" style="font-size:.76rem">${ex.sets_count} serie(s)${ex.total_volume > 0 ? ` · <b>${r0(ex.total_volume)} kg</b> vol.` : ""}</span>
+            </div>
+            <div class="title" style="font-size:1rem">${esc(ex.exercise)}</div>
+          </div>
+          ${bestTxt ? `<div class="chip" style="cursor:default;font-size:.75rem;color:var(--accent)">${esc(bestTxt)}</div>` : ""}
+        </div>
+        <div class="set-pills">
+          ${ex.sets.map((s) => {
+            const isBest = bs && s.id === bs.id && ex.sets.length > 1 && (s.weight > 0 || s.reps > 0);
+            const label = s.weight > 0 ? `${s.weight}${esc(s.weight_unit)} × ${s.reps}`
+              : s.distance > 0 ? `${s.distance} ${esc(s.distance_unit)}${s.time ? " · " + esc(s.time) : ""}`
+              : s.time ? esc(s.time)
+              : `${s.reps} reps`;
+            return `<span class="set-pill ${isBest ? "best" : ""}">${label}</span>`;
+          }).join("")}
+        </div>
+      </div>`;
+    }).join("")}` : "";
 
   $("#view").innerHTML = `
     <div class="datebar">
@@ -197,7 +235,8 @@ async function renderToday() {
       <button class="tile ai" onclick="openAiSheet()"><span class="ic">${icon("sparkles", 20)}</span>IA / Voz</button>
       <button class="tile" onclick="repeatDay()"><span class="ic">${icon("repeat", 20)}</span>Repetir</button>
     </div>
-    ${meals || emptyBox("utensils", "Nada apuntado este día.<br>Pulsa <b>Alimento</b> para empezar.")}`;
+    ${meals || emptyBox("utensils", "Nada apuntado este día.<br>Pulsa <b>Alimento</b> para empezar.")}
+    ${workoutBlock}`;
 }
 function changeDay(n) { state.date = shiftDay(state.date, n); renderToday(); }
 function pickDate() {
@@ -1548,6 +1587,137 @@ async function renderWeights() {
   });
 }
 
+// ===================================================================== ENTRENAMIENTOS (FITNOTES)
+async function importFitNotes(file) {
+  if (!file) return;
+  const fd = new FormData();
+  fd.append("file", file);
+  toast("Importando FitNotes CSV…");
+  const r = await api("POST", "/api/workouts/import", fd);
+  toast(`Importadas ${r.imported} series de ${r.days} días`, true);
+  if (state.tab === "workouts") renderWorkouts();
+  else if (state.tab === "today") renderToday();
+  else if (state.tab === "settings") renderSettings();
+}
+
+async function renderWorkouts() {
+  const days = state.workoutDays || 90;
+  const exParam = state.workoutExercise ? `&exercise=${encodeURIComponent(state.workoutExercise)}` : "";
+  const st = await api("GET", `/api/workouts/stats?days=${days}${exParam}&ref_date=${isoDate(new Date())}`);
+  const g = st.global || {};
+  const sessions = st.sessions || [];
+  const exercises = st.exercises || [];
+  const prog = st.progression || [];
+  state.workoutExercise = st.selected_exercise || "";
+
+  // Serie para gráfica de barras de volumen por día
+  const byDayVol = Object.fromEntries(sessions.map((s) => [s.date, s.volume]));
+  const avgVol = sessions.length ? sessions.reduce((a, s) => a + s.volume, 0) / sessions.length : 0;
+  const chartDays = Math.min(days, 60);
+  const volSeries = [];
+  for (let i = chartDays - 1; i >= 0; i--) {
+    const dt = shiftDay(isoDate(new Date()), -i);
+    volSeries.push({ date: dt, kcal: byDayVol[dt] || 0 });
+  }
+
+  // Serie para gráfica lineal de progresión del ejercicio seleccionado (1RM estimado o peso máx)
+  const progPoints = prog.filter((p) => p.est_1rm > 0 || p.max_weight > 0).map((p) => ({
+    date: p.date,
+    kg: p.est_1rm > 0 ? p.est_1rm : p.max_weight,
+  }));
+  const firstP = prog[0];
+  const lastP = prog[prog.length - 1];
+  const prWeight = prog.length ? Math.max(...prog.map((p) => p.max_weight)) : 0;
+
+  $("#view").innerHTML = `
+    <h1>Entrenamientos (FitNotes)</h1>
+    <p class="muted" style="margin-bottom:12px">Importa tu archivo <code>FitNotes_Export.csv</code> para analizar volumen, mejores marcas y cruzarlo con tus calorías diarias.</p>
+
+    <div class="card" style="border-color:color-mix(in srgb, var(--accent) 35%, var(--line));background:color-mix(in srgb, var(--accent) 5%, var(--card))">
+      <div class="row between" style="gap:10px;flex-wrap:wrap">
+        <div class="grow">
+          <strong>${icon("upload", 16)} Importar CSV de FitNotes</strong>
+          <div class="muted" style="font-size:.82rem">Corrige acentos UTF-8 automáticamente y evita duplicados por fecha.</div>
+        </div>
+        <div>
+          <button class="btn primary" id="btnPickFitNotes">${icon("upload", 16)} Subir CSV</button>
+          <input id="fitNotesFile" type="file" accept=".csv,text/csv" class="hidden">
+        </div>
+      </div>
+    </div>
+
+    <div class="bio-card">
+      <div class="row between">
+        <strong>${icon("dumbbell", 16)} Resumen Histórico</strong>
+        ${g.last_date ? `<span class="combo-badge" style="background:var(--accent);color:var(--accent-ink)">Último: ${g.last_date}</span>` : ""}
+      </div>
+      <div class="bio-grid">
+        <div class="bio-item"><div class="lbl">Días Entrenados</div><div class="val">${g.total_days || 0} días</div></div>
+        <div class="bio-item"><div class="lbl">Series Totales</div><div class="val" style="color:var(--p)">${(g.total_sets || 0).toLocaleString("es-ES")}</div></div>
+        <div class="bio-item"><div class="lbl">Ejercicios Distintos</div><div class="val">${g.total_exercises || 0}</div></div>
+        <div class="bio-item"><div class="lbl">Volumen Histórico</div><div class="val" style="color:var(--accent)">${r0((g.total_volume || 0) / 1000).toLocaleString("es-ES")} t</div></div>
+      </div>
+    </div>
+
+    <div class="seg" style="margin-bottom:14px">
+      ${[30, 90, 180, 365].map((d) => `<button class="${d === days ? "on" : ""}" onclick="state.workoutDays=${d};renderWorkouts()">${d} días</button>`).join("")}
+    </div>
+
+    ${sessions.length ? `
+      <div class="card">
+        <div class="row between" style="margin-bottom:8px">
+          <div>
+            <strong>${icon("chart", 15)} Volumen por Sesión (últimos ${chartDays} días)</strong>
+            <div class="muted" style="font-size:.78rem">${sessions.length} sesiones · Media: <b>${r0(avgVol).toLocaleString("es-ES")} kg</b>/sesión</div>
+          </div>
+        </div>
+        ${barChart(volSeries, avgVol || 5000)}
+      </div>
+    ` : ""}
+
+    ${exercises.length ? `
+      <h2>${icon("target", 15)} Progresión por Ejercicio (1RM Estimado)</h2>
+      <div class="card">
+        <label style="margin-top:0">Elige un ejercicio (${exercises.length} disponibles)</label>
+        <select id="exSelect">
+          ${exercises.map((e) => `<option value="${esc(e.name)}" ${e.name === state.workoutExercise ? "selected" : ""}>${esc(e.name)} (${e.sets} series)</option>`).join("")}
+        </select>
+        ${prog.length ? `
+          <div class="row between" style="margin:12px 0 6px;flex-wrap:wrap;gap:8px">
+            <div><span class="big">${prWeight}</span> <span class="muted">kg máx</span></div>
+            ${lastP && firstP && prog.length > 1 ? `<div class="chip" style="cursor:default;color:${lastP.est_1rm >= firstP.est_1rm ? "var(--accent)" : "var(--danger)"}">
+              1RM est: ${firstP.est_1rm} → ${lastP.est_1rm} kg
+            </div>` : ""}
+          </div>
+          <div style="margin:8px 0">${lineChart(progPoints)}</div>
+          <div class="muted" style="font-size:.78rem;margin-top:6px">
+            Últimas sesiones: ${prog.slice(-5).reverse().map((p) => `<b>${p.date.slice(5)}</b> (${p.max_weight}kg · ${p.sets}s)`).join(" · ")}
+          </div>
+        ` : `<div class="muted" style="margin-top:10px">Este ejercicio no tiene series con peso registrado.</div>`}
+      </div>
+    ` : ""}
+
+    <h2>${icon("home", 15)} Sesiones Recientes (${sessions.length})</h2>
+    ${sessions.slice(0, 30).map((s) => `
+      <div class="item" onclick="state.date='${s.date}';go('today')">
+        <div class="thumb accent">${icon("dumbbell", 21)}</div>
+        <div class="grow">
+          <div class="title" style="text-transform:capitalize">${parseISO(s.date).toLocaleDateString("es-ES", { weekday: "short", day: "numeric", month: "short", year: "numeric" })}</div>
+          <div class="muted" style="font-size:.78rem">${s.exercises_count} ejercicios · ${s.sets} series${s.categories.length ? ` · ${esc(s.categories.slice(0, 3).join(", "))}` : ""}</div>
+        </div>
+        <div class="kcal-tag" style="color:var(--p)">${r0(s.volume).toLocaleString("es-ES")}<small>kg</small></div>
+      </div>
+    `).join("") || emptyBox("dumbbell", "Aún no has importado entrenamientos.<br>Pulsa <b>Subir CSV</b> para importar tu historial de FitNotes.")}
+  `;
+
+  $("#btnPickFitNotes").onclick = () => $("#fitNotesFile").click();
+  $("#fitNotesFile").onchange = (e) => { if (e.target.files[0]) importFitNotes(e.target.files[0]); };
+  $("#exSelect")?.addEventListener("change", (e) => {
+    state.workoutExercise = e.target.value;
+    renderWorkouts();
+  });
+}
+
 // ===================================================================== PROGRESO (DÍAS Y 12 / 52 SEMANAS)
 async function renderProgress() {
   const isWeeks = state.histMode === "weeks";
@@ -1793,13 +1963,14 @@ function setTheme(t) {
 }
 
 async function renderSettings() {
-  const [s, conn, auth, weights, ai, gh] = await Promise.all([
+  const [s, conn, auth, weights, ai, gh, wTok] = await Promise.all([
     api("GET", "/api/settings"),
     api("GET", "/api/connect"),
     api("GET", "/api/auth/status"),
     api("GET", "/api/weights"),
     api("GET", "/api/ai/status"),
     api("GET", "/api/github/status").catch(() => ({ configured: false, repo: "ivangarmir18/Calculadora_Macros" })),
+    api("GET", "/api/workouts/token/status").catch(() => ({ configured: false, source: "none", masked: "" })),
   ]);
   const g = s.goals, p = s.profile, theme = localStorage.getItem("theme") || "dark";
   const lastW = weights[weights.length - 1]?.kg || "";
@@ -1881,6 +2052,33 @@ async function renderSettings() {
           Ese archivo está en <code>.gitignore</code> y nunca se subirá a GitHub.
         </div>
       </div>
+    </div>
+
+    <h2>${icon("dumbbell", 15)} FitNotes & API Móvil (Contraseña)</h2>
+    <div class="card">
+      <div class="row between" style="margin-bottom:8px">
+        <span class="muted">Contraseña API (<code>UPLOAD_TOKEN</code>)</span>
+        <span class="badge-status ${wTok.configured ? "active" : "inactive"}">
+          ${wTok.configured ? "● Activo (" + (wTok.source === "env" ? "variable UPLOAD_TOKEN" : "guardada en app") + ")" : "○ Sin configurar"}
+        </span>
+      </div>
+      ${wTok.configured ? `<div class="url" style="color:var(--muted)">Token: ${esc(wTok.masked)}</div>` : ""}
+      <label>${wTok.configured ? "Cambiar contraseña / token de API móvil" : "Contraseña / Token para API móvil"}</label>
+      <input id="api_upload_token" type="password" placeholder="Escribe una contraseña secreta..." autocomplete="off">
+      <div class="grid2" style="margin-top:10px">
+        <button class="btn primary" id="saveUploadToken">${icon("check", 17)} Guardar Token</button>
+        ${wTok.source === "db" ? `<button class="btn danger" id="deleteUploadToken">Quitar Token</button>` : `<button class="btn" id="btnSettingsFitNotes">${icon("upload", 16)} Subir FitNotes CSV</button>`}
+      </div>
+      <input id="settingsFitNotesFile" type="file" accept=".csv,text/csv" class="hidden">
+      ${wTok.source === "db" ? `<button class="btn block" style="margin-top:8px" id="btnSettingsFitNotes">${icon("upload", 16)} Importar FitNotes_Export.csv</button>` : ""}
+      <details style="margin-top:10px"><summary>Cómo acceder por API desde el móvil o curl</summary>
+        <div class="muted" style="padding:8px 0;font-size:.8rem">
+          Con esta contraseña en la cabecera <code>X-Upload-Token</code> (o <code>Authorization: Bearer ...</code>) puedes acceder a toda la API desde el móvil aunque tengas PIN activo.<br><br>
+          <b>Subir entrenamientos de FitNotes:</b><br>
+          <code>curl -F "file=@FitNotes_Export.csv" -H "X-Upload-Token: TU_TOKEN" ${esc(location.origin)}/api/workouts/import</code><br><br>
+          <b>En Render:</b> añade <code>UPLOAD_TOKEN</code> en <i>Environment</i> para que nunca se borre al reiniciar.
+        </div>
+      </details>
     </div>
 
     <h2>${icon("target", 15)} Mis objetivos diarios & Biometría</h2>
@@ -2059,6 +2257,22 @@ async function renderSettings() {
       toast("Modelo preferido: " + m, true);
       renderSettings();
     }
+  });
+  $("#saveUploadToken")?.addEventListener("click", async () => {
+    const t = $("#api_upload_token").value.trim();
+    if (!t) return toast("Introduce una contraseña válida");
+    await api("POST", "/api/workouts/token", { token: t });
+    toast("Contraseña API guardada", true);
+    renderSettings();
+  });
+  $("#deleteUploadToken")?.addEventListener("click", async () => {
+    await api("POST", "/api/workouts/token", { token: "" });
+    toast("Contraseña API eliminada", true);
+    renderSettings();
+  });
+  $("#btnSettingsFitNotes")?.addEventListener("click", () => $("#settingsFitNotesFile").click());
+  $("#settingsFitNotesFile")?.addEventListener("change", (e) => {
+    if (e.target.files[0]) importFitNotes(e.target.files[0]);
   });
   $("#calc").onclick = () => {
     const sex = $("#c_sex .on").dataset.v, age = toNum($("#c_age").value), h = toNum($("#c_height").value), w = toNum($("#c_weight").value);

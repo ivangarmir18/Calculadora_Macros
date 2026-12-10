@@ -30,9 +30,9 @@ class ApiTest(unittest.TestCase):
         # base limpia en cada test (init_db vuelve a sembrar alimentos si un test los borró)
         db.init_db()
         with db.get_conn() as conn:
-            for t in ["entries", "preset_items", "presets", "weights"]:
+            for t in ["entries", "preset_items", "presets", "weights", "workouts"]:
                 conn.execute(f"DELETE FROM {t}")
-            conn.execute("DELETE FROM settings WHERE key IN ('pin_hash','auth_token')")
+            conn.execute("DELETE FROM settings WHERE key IN ('pin_hash','auth_token','api_upload_token')")
         self.foods = {f["name"]: f for f in self.c.get("/api/foods").get_json()}
         self.milk = self.foods.get("Leche desnatada") or self.foods["Leche Desnatada / Sin Lactosa Light"]
         self.whey = self.foods.get("Proteína whey (polvo)") or self.foods["Proteína Whey Chocolate"]
@@ -443,6 +443,81 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(del_r.status_code, 200)
         d_reverted = self.c.get("/api/day/2026-11-26").get_json()
         self.assertEqual(d_reverted["goals"]["kcal"], 2150.0)
+
+    def test_workouts_import_utf8_and_api_token(self):
+        import workouts
+        self.assertEqual(workouts.fix_text("JalÃ³n Al Pecho"), "Jalón Al Pecho")
+        self.assertEqual(workouts.fix_text("MÃ¡quina"), "Máquina")
+
+        csv_body = (
+            "Date,Exercise,Category,Weight,Weight Unit,Reps,Distance,Distance Unit,Time\n"
+            "2026-12-09,JalÃ³n Al Pecho,Espalda,65.0,kg,10,,,\n"
+            "2026-12-09,JalÃ³n Al Pecho,Espalda,70.0,kg,8,,,\n"
+            "2026-12-09,Plancha,Core,,,,,0:00:00\n"
+            "2026-12-09,Dominadas,Espalda,0,kg,0,,,\n"
+            "2026-12-08,Cinta,Cardio,,,0,3.5,km,00:25:00\n"
+        ).encode("utf-8")
+
+        # Sin token externo debe dar 401
+        r_no = self.c.post("/api/workouts/import", data={"file": (io.BytesIO(csv_body), "FitNotes_Export.csv")},
+                           content_type="multipart/form-data")
+        self.assertEqual(r_no.status_code, 401)
+
+        # Configurar contraseña/token de API y activar PIN en la app
+        self.c.post("/api/workouts/token", json={"token": "MiClaveSecreta123"})
+        self.c.post("/api/auth/pin", json={"pin": "4321"})
+
+        other = A.app.test_client()  # cliente móvil externo sin cookie de PIN
+        self.assertEqual(other.get("/api/workouts?date=2026-12-09").status_code, 401)
+
+        # Token incorrecto -> 401
+        r_bad = other.post(
+            "/api/workouts/import",
+            data={"file": (io.BytesIO(csv_body), "FitNotes_Export.csv")},
+            headers={"X-Upload-Token": "Incorrecto"},
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(r_bad.status_code, 401)
+
+        # Token correcto -> importa y corrige UTF-8
+        r_ok = other.post(
+            "/api/workouts/import",
+            data={"file": (io.BytesIO(csv_body), "FitNotes_Export.csv")},
+            headers={"X-Upload-Token": "MiClaveSecreta123"},
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(r_ok.status_code, 200)
+        res = r_ok.get_json()
+        self.assertEqual(res["imported"], 5)
+        self.assertEqual(res["days"], 2)
+        self.assertEqual(res["first_date"], "2026-12-08")
+        self.assertEqual(res["last_date"], "2026-12-09")
+
+        # Reimportar el mismo archivo no duplica
+        r_ok2 = other.post(
+            "/api/workouts/import",
+            data={"file": (io.BytesIO(csv_body), "FitNotes_Export.csv")},
+            headers={"X-Upload-Token": "MiClaveSecreta123"},
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(r_ok2.status_code, 200)
+
+        # Acceso de lectura desde el móvil con el mismo token (o Bearer) aunque haya PIN activo
+        day_w = other.get("/api/workouts?date=2026-12-09", headers={"X-Upload-Token": "MiClaveSecreta123"}).get_json()
+        self.assertEqual(day_w["summary"]["total_sets"], 4)
+        self.assertEqual(day_w["exercises"][0]["exercise"], "Jalón Al Pecho")
+        self.assertAlmostEqual(day_w["summary"]["total_volume"], 65 * 10 + 70 * 8, places=1)
+
+        stats = other.get("/api/workouts/stats?days=30", headers={"Authorization": "Bearer MiClaveSecreta123"}).get_json()
+        self.assertEqual(stats["global"]["total_days"], 2)
+        self.assertEqual(stats["global"]["total_sets"], 5)
+
+        # También puede consultar macros del día con la contraseña API
+        day_m = other.get("/api/day/2026-12-09", headers={"X-Upload-Token": "MiClaveSecreta123"})
+        self.assertEqual(day_m.status_code, 200)
+
+        # Limpiar PIN para no afectar otros tests
+        self.c.post("/api/auth/pin", json={"pin": "", "current": "4321"})
 
 
 if __name__ == "__main__":
