@@ -42,6 +42,27 @@ def is_assisted_exercise(name: str) -> bool:
     return "asistid" in n or "assisted" in n
 
 
+def is_multipower_exercise(name: str) -> bool:
+    """Detecta ejercicios en Multipower / Smith para sumar 11.6 kg de la barra."""
+    n = _norm(name)
+    return "multipower" in n or "smith" in n
+
+
+MULTIPOWER_BAR_KG = 11.6
+
+
+def _median(vals: list[float]) -> float:
+    if not vals:
+        return 0.0
+    s = sorted(vals)
+    m = len(s) // 2
+    return s[m] if len(s) % 2 else (s[m - 1] + s[m]) / 2.0
+
+
+def _clamp(val: float, lo: float, hi: float) -> float:
+    return max(lo, min(hi, val))
+
+
 def _to_float(val, default=0.0) -> float:
     if val is None or val == "":
         return default
@@ -168,14 +189,21 @@ def _build_bodyweight_getter(conn):
 
 
 def _compute_set_metrics(r: dict, bw: float) -> dict:
-    """Calcula peso efectivo (asistidas), dropset (reps==0) y volumen efectivo de una serie."""
+    """Calcula peso efectivo (asistidas / multipower +11.6kg), dropset (reps==0) y volumen efectivo."""
     raw_w = float(r.get("weight") or 0.0)
     unit = (r.get("weight_unit") or "kg").strip() or "kg"
     raw_w_kg = raw_w * 0.45359237 if unit.lower() in ("lb", "lbs") else raw_w
     reps = int(r.get("reps") or 0)
 
-    assisted = is_assisted_exercise(r.get("exercise") or "")
-    eff_w = max(0.0, round(bw - raw_w_kg, 1)) if assisted else round(raw_w_kg, 1)
+    ex_name = r.get("exercise") or ""
+    assisted = is_assisted_exercise(ex_name)
+    multipower = is_multipower_exercise(ex_name)
+    if assisted:
+        eff_w = max(0.0, round(bw - raw_w_kg, 1))
+    elif multipower and raw_w_kg > 0:
+        eff_w = round(raw_w_kg + MULTIPOWER_BAR_KG, 1)
+    else:
+        eff_w = round(raw_w_kg, 1)
 
     # Serie con peso > 0 y reps == 0 -> Dropset: 7 reps @100% + 7 @75% + 7 @50% = 15.75 * W (21 reps)
     is_dropset = (eff_w > 0 and reps == 0)
@@ -196,8 +224,10 @@ def _compute_set_metrics(r: dict, bw: float) -> dict:
         "id": r.get("id"),
         "raw_weight": round(raw_w, 1),
         "weight": eff_w,
-        "weight_unit": "kg" if assisted else unit,
+        "weight_unit": "kg" if (assisted or multipower) else unit,
         "is_assisted": assisted,
+        "is_multipower": multipower,
+        "bar_weight": MULTIPOWER_BAR_KG if multipower else 0.0,
         "bodyweight": round(bw, 1) if assisted else None,
         "reps": reps,
         "effective_reps": eff_reps,
@@ -210,8 +240,44 @@ def _compute_set_metrics(r: dict, bw: float) -> dict:
     }
 
 
+def _smart_rel_index(vol: float, sets_cnt: int, best_1rm: float, history_sessions: list[dict]) -> float | None:
+    """Índice de rendimiento relativo inteligente (base 100%).
+
+    Combina:
+    - 50% Fuerza pico (1RM estimado vs mediana de las últimas 8 sesiones) -> inmune a hacer 2 vs 3 series.
+    - 30% Calidad media por serie (volumen/serie vs mediana) -> premia intensidad por serie.
+    - 20% Volumen total ajustado (acotado [75%, 125%]) -> evita castigar en exceso días de 2 series.
+    Acotado globalmente a [65%, 145%] para amortiguar cambios puntuales de máquina/polea (2:1 vs 1:1).
+    """
+    valid = [h for h in history_sessions if h["vol"] > 0 and h["sets"] > 0]
+    if not valid or vol <= 0 or sets_cnt <= 0:
+        return None
+    recent = valid[-8:]
+    med_1rm = _median([h["best_1rm"] for h in recent if h["best_1rm"] > 0])
+    med_vps = _median([h["vol"] / h["sets"] for h in recent])
+    med_vol = _median([h["vol"] for h in recent])
+
+    parts = []
+    weights = []
+    if med_1rm > 0 and best_1rm > 0:
+        parts.append(_clamp((best_1rm / med_1rm) * 100.0, 65.0, 145.0))
+        weights.append(0.50)
+    if med_vps > 0:
+        parts.append(_clamp(((vol / sets_cnt) / med_vps) * 100.0, 65.0, 145.0))
+        weights.append(0.30)
+    if med_vol > 0:
+        parts.append(_clamp((vol / med_vol) * 100.0, 75.0, 125.0))
+        weights.append(0.20)
+
+    if not parts:
+        return None
+    w_sum = sum(weights)
+    score = sum(p * w for p, w in zip(parts, weights)) / w_sum
+    return round(_clamp(score, 65.0, 145.0), 1)
+
+
 def _build_exercise_baselines(conn, bw_getter):
-    """Calcula la media histórica de volumen efectivo por sesión para cada ejercicio (base 100%)."""
+    """Construye historial por sesión de cada ejercicio para calcular rendimiento relativo inteligente."""
     if conn is None:
         return {}, {}
     all_rows = conn.execute(
@@ -219,29 +285,36 @@ def _build_exercise_baselines(conn, bw_getter):
         "FROM workouts ORDER BY date ASC, id ASC"
     ).fetchall()
 
+    ex_day_stats = defaultdict(lambda: defaultdict(lambda: {"vol": 0.0, "sets": 0, "best_1rm": 0.0}))
     ex_session_vols = defaultdict(lambda: defaultdict(float))
-    ex_session_1rms = defaultdict(lambda: defaultdict(float))
     for r in all_rows:
         rd = dict(r)
         m = _compute_set_metrics(rd, bw_getter(rd["date"]))
+        d = rd["date"]
+        ex = rd["exercise"]
+        st = ex_day_stats[ex][d]
         if m["volume"] > 0:
-            ex_session_vols[rd["exercise"]][rd["date"]] += m["volume"]
-        if m["est_1rm"] > ex_session_1rms[rd["exercise"]][rd["date"]]:
-            ex_session_1rms[rd["exercise"]][rd["date"]] = m["est_1rm"]
+            st["vol"] += m["volume"]
+            st["sets"] += 1
+            ex_session_vols[ex][d] += m["volume"]
+        if m["est_1rm"] > st["best_1rm"]:
+            st["best_1rm"] = m["est_1rm"]
 
-    avg_vol = {}
-    for ex, by_d in ex_session_vols.items():
-        vals = [v for v in by_d.values() if v > 0]
-        if vals:
-            avg_vol[ex] = sum(vals) / len(vals)
+    ex_histories = {}
+    for ex, by_d in ex_day_stats.items():
+        ex_histories[ex] = [
+            {"date": d, "vol": v["vol"], "sets": v["sets"], "best_1rm": v["best_1rm"]}
+            for d, v in sorted(by_d.items())
+            if v["vol"] > 0
+        ]
 
-    return avg_vol, ex_session_vols
+    return ex_histories, ex_session_vols
 
 
 def summarize_day_workouts(rows_list: list[dict], conn=None, day: str | None = None) -> dict:
     """Agrupa las series de un día por ejercicio con peso efectivo, dropsets y comparativa relativa."""
     bw_getter = _build_bodyweight_getter(conn)
-    avg_vol_map, ex_session_vols = _build_exercise_baselines(conn, bw_getter)
+    ex_histories, ex_session_vols = _build_exercise_baselines(conn, bw_getter)
 
     groups: dict[str, dict] = {}
     total_volume = 0.0
@@ -258,6 +331,7 @@ def summarize_day_workouts(rows_list: list[dict], conn=None, day: str | None = N
                 "exercise": ex,
                 "category": r.get("category") or "",
                 "is_assisted": m["is_assisted"],
+                "is_multipower": m["is_multipower"],
                 "bodyweight": m["bodyweight"],
                 "sets": [],
                 "total_volume": 0.0,
@@ -292,13 +366,11 @@ def summarize_day_workouts(rows_list: list[dict], conn=None, day: str | None = N
         g["sets_count"] = len(g["sets"])
 
         ex = g["exercise"]
-        base = avg_vol_map.get(ex)
-        if base and base > 0 and g["total_volume"] > 0:
-            rel_idx = round((g["total_volume"] / base) * 100.0, 1)
-            g["relative_index"] = rel_idx
+        weighted_sets = sum(1 for s in g["sets"] if s["volume"] > 0)
+        rel_idx = _smart_rel_index(g["total_volume"], weighted_sets, g["best_1rm"], ex_histories.get(ex, []))
+        g["relative_index"] = rel_idx
+        if rel_idx is not None:
             rel_scores.append(rel_idx)
-        else:
-            g["relative_index"] = None
 
         # Comparativa vs sesión inmediatamente anterior de ese mismo ejercicio
         prev_diff_pct = None
@@ -329,7 +401,7 @@ def summarize_day_workouts(rows_list: list[dict], conn=None, day: str | None = N
 def get_workouts_by_day_summary(conn, start_date: str, end_date: str) -> dict[str, dict]:
     """Devuelve resumen compacto de entrenamientos por día para informes PDF."""
     bw_getter = _build_bodyweight_getter(conn)
-    avg_vol_map, _ = _build_exercise_baselines(conn, bw_getter)
+    ex_histories, _ = _build_exercise_baselines(conn, bw_getter)
 
     rows = conn.execute(
         "SELECT id, date, exercise, category, weight, weight_unit, reps, distance, distance_unit, time "
@@ -343,12 +415,15 @@ def get_workouts_by_day_summary(conn, start_date: str, end_date: str) -> dict[st
 
     out = {}
     for d_str, rlist in by_day_rows.items():
-        # Calculamos sin re-consultar baselines cada vez
-        groups = defaultdict(lambda: {"vol": 0.0, "sets": [], "best": None, "cat": ""})
+        groups = defaultdict(lambda: {"vol": 0.0, "w_sets": 0, "best_1rm": 0.0, "sets": [], "best": None, "cat": ""})
         for r in rlist:
             m = _compute_set_metrics(r, bw_getter(d_str))
             g = groups[r["exercise"]]
-            g["vol"] += m["volume"]
+            if m["volume"] > 0:
+                g["vol"] += m["volume"]
+                g["w_sets"] += 1
+            if m["est_1rm"] > g["best_1rm"]:
+                g["best_1rm"] = m["est_1rm"]
             g["cat"] = r.get("category") or g["cat"]
             g["sets"].append(m)
             if g["best"] is None or (m["est_1rm"], m["volume"]) > (g["best"]["est_1rm"], g["best"]["volume"]):
@@ -357,8 +432,7 @@ def get_workouts_by_day_summary(conn, start_date: str, end_date: str) -> dict[st
         rel_vals = []
         exercises_compact = []
         for ex_name, g in groups.items():
-            base = avg_vol_map.get(ex_name)
-            rel = round((g["vol"] / base) * 100.0, 1) if (base and base > 0 and g["vol"] > 0) else None
+            rel = _smart_rel_index(g["vol"], g["w_sets"], g["best_1rm"], ex_histories.get(ex_name, []))
             if rel is not None:
                 rel_vals.append(rel)
             exercises_compact.append({
@@ -400,9 +474,9 @@ def get_workouts_stats(conn, days: int = 90, exercise: str = "", ref_date: str |
 
     bw_getter = _build_bodyweight_getter(conn)
 
-    # 1) Calcular métricas por día y ejercicio usando peso efectivo y dropsets
-    ex_day_vol = defaultdict(lambda: defaultdict(float))
-    by_day = defaultdict(lambda: {"date": "", "volume": 0.0, "sets": 0, "exercises": set(), "categories": set()})
+    # 1) Calcular métricas por día y ejercicio usando peso efectivo (asistidas / multipower +11.6kg) y dropsets
+    ex_day_stats = defaultdict(lambda: defaultdict(lambda: {"vol": 0.0, "w_sets": 0, "sets": 0, "best_1rm": 0.0, "max_w": 0.0, "cat": ""}))
+    by_day = defaultdict(lambda: {"date": "", "volume": 0.0, "sets": 0, "exercises": set(), "categories": set(), "cat_sets": defaultdict(int)})
     ex_counts = defaultdict(int)
     ex_last_date = {}
 
@@ -414,15 +488,29 @@ def get_workouts_stats(conn, days: int = 90, exercise: str = "", ref_date: str |
         d = r["date"]
         ex_counts[ex] += 1
         ex_last_date[ex] = d
+        st = ex_day_stats[ex][d]
+        st["sets"] += 1
+        st["cat"] = r.get("category") or st["cat"]
         if m["volume"] > 0:
-            ex_day_vol[ex][d] += m["volume"]
+            st["vol"] += m["volume"]
+            st["w_sets"] += 1
+        if m["est_1rm"] > st["best_1rm"]:
+            st["best_1rm"] = m["est_1rm"]
+        if m["weight"] > st["max_w"]:
+            st["max_w"] = m["weight"]
 
-    # Media histórica de volumen efectivo por ejercicio (para volumen relativo base 100%)
-    ex_baseline = {}
-    for ex, by_d in ex_day_vol.items():
-        vals = [v for v in by_d.values() if v > 0]
-        if vals:
-            ex_baseline[ex] = sum(vals) / len(vals)
+    # Historial por ejercicio para rendimiento relativo inteligente (mediana últimas 8 sesiones)
+    ex_histories = {}
+    for ex, by_d in ex_day_stats.items():
+        ex_histories[ex] = [
+            {"date": d, "vol": v["vol"], "sets": v["w_sets"], "best_1rm": v["best_1rm"]}
+            for d, v in sorted(by_d.items())
+            if v["vol"] > 0
+        ]
+
+    # Analítica del periodo seleccionado (start_dt .. end_dt)
+    cat_agg = defaultdict(lambda: {"days": set(), "sets": 0, "volume": 0.0, "rels": [], "exercises": set()})
+    ex_period_agg = defaultdict(lambda: {"category": "", "days": set(), "sets": 0, "max_w": 0.0, "best_1rm": 0.0, "rels": []})
 
     for r, m in enriched_rows:
         d = r["date"]
@@ -432,21 +520,45 @@ def get_workouts_stats(conn, days: int = 90, exercise: str = "", ref_date: str |
             entry["volume"] += m["volume"]
             entry["sets"] += 1
             entry["exercises"].add(r["exercise"])
-            if r.get("category"):
-                entry["categories"].add(r["category"])
+            cat = (r.get("category") or "Otros").strip() or "Otros"
+            entry["categories"].add(cat)
+            entry["cat_sets"][cat] += 1
+
+            ca = cat_agg[cat]
+            ca["days"].add(d)
+            ca["sets"] += 1
+            ca["volume"] += m["volume"]
+            ca["exercises"].add(r["exercise"])
+
+            ep = ex_period_agg[r["exercise"]]
+            ep["category"] = cat
+            ep["days"].add(d)
+            ep["sets"] += 1
+            if m["weight"] > ep["max_w"]:
+                ep["max_w"] = m["weight"]
+            if m["est_1rm"] > ep["best_1rm"]:
+                ep["best_1rm"] = m["est_1rm"]
 
     daily_sessions = []
     rel_list = []
     for d in sorted(by_day.keys(), reverse=True):
         item = by_day[d]
-        rels = []
+        rels_weighted = []
         for ex in item["exercises"]:
-            base = ex_baseline.get(ex)
-            v = ex_day_vol[ex].get(d, 0.0)
-            if base and base > 0 and v > 0:
-                rels.append((v / base) * 100.0)
-        rel_idx = round(sum(rels) / len(rels), 1) if rels else 100.0
+            st_d = ex_day_stats[ex][d]
+            rel_ex = _smart_rel_index(st_d["vol"], st_d["w_sets"], st_d["best_1rm"], ex_histories.get(ex, []))
+            if rel_ex is not None:
+                rels_weighted.append((rel_ex, max(1, st_d["w_sets"])))
+                cat_name = (st_d["cat"] or "Otros").strip() or "Otros"
+                cat_agg[cat_name]["rels"].append(rel_ex)
+                ex_period_agg[ex]["rels"].append(rel_ex)
+        if rels_weighted:
+            w_tot = sum(w for _, w in rels_weighted)
+            rel_idx = round(sum(val * w for val, w in rels_weighted) / w_tot, 1)
+        else:
+            rel_idx = 100.0
         rel_list.append(rel_idx)
+        primary_cat = max(item["cat_sets"].items(), key=lambda x: x[1])[0] if item["cat_sets"] else "Otros"
         daily_sessions.append({
             "date": d,
             "volume": round(item["volume"], 1),
@@ -454,12 +566,46 @@ def get_workouts_stats(conn, days: int = 90, exercise: str = "", ref_date: str |
             "sets": item["sets"],
             "exercises_count": len(item["exercises"]),
             "categories": sorted(item["categories"]),
+            "primary_category": primary_cat,
         })
 
     avg_rel_period = round(sum(rel_list) / len(rel_list), 1) if rel_list else 100.0
+    total_period_sets = sum(c["sets"] for c in cat_agg.values()) or 1
+    category_stats = [
+        {
+            "category": cat,
+            "days": len(v["days"]),
+            "sets": v["sets"],
+            "pct_sets": round((v["sets"] / total_period_sets) * 100.0, 1),
+            "volume": round(v["volume"], 1),
+            "avg_rel": round(sum(v["rels"]) / len(v["rels"]), 1) if v["rels"] else 100.0,
+            "exercises_count": len(v["exercises"]),
+        }
+        for cat, v in sorted(cat_agg.items(), key=lambda x: (-x[1]["sets"], x[0]))
+    ]
+    exercise_table = [
+        {
+            "name": name,
+            "category": v["category"],
+            "sessions": len(v["days"]),
+            "sets": v["sets"],
+            "max_weight": round(v["max_w"], 1),
+            "best_1rm": round(v["best_1rm"], 1),
+            "avg_rel": round(sum(v["rels"]) / len(v["rels"]), 1) if v["rels"] else 100.0,
+            "is_assisted": is_assisted_exercise(name),
+            "is_multipower": is_multipower_exercise(name),
+        }
+        for name, v in sorted(ex_period_agg.items(), key=lambda x: (-x[1]["sets"], x[0]))[:25]
+    ]
 
     exercises_list = [
-        {"name": name, "sets": cnt, "last_date": ex_last_date.get(name, ""), "is_assisted": is_assisted_exercise(name)}
+        {
+            "name": name,
+            "sets": cnt,
+            "last_date": ex_last_date.get(name, ""),
+            "is_assisted": is_assisted_exercise(name),
+            "is_multipower": is_multipower_exercise(name),
+        }
         for name, cnt in sorted(ex_counts.items(), key=lambda x: (-x[1], x[0]))
     ]
 
@@ -474,13 +620,14 @@ def get_workouts_stats(conn, days: int = 90, exercise: str = "", ref_date: str |
             if r["exercise"] == selected_ex:
                 by_ex_day[r["date"]].append(m)
 
-        base_ex = ex_baseline.get(selected_ex)
+        hist_ex = ex_histories.get(selected_ex, [])
         for d in sorted(by_ex_day.keys()):
             sets_day = by_ex_day[d]
             max_w = max(s["weight"] for s in sets_day)
             best_1rm = max(s["est_1rm"] for s in sets_day)
             vol = sum(s["volume"] for s in sets_day)
-            rel_ex = round((vol / base_ex) * 100.0, 1) if (base_ex and base_ex > 0 and vol > 0) else None
+            w_sets = sum(1 for s in sets_day if s["volume"] > 0)
+            rel_ex = _smart_rel_index(vol, w_sets, best_1rm, hist_ex)
             progression.append({
                 "date": d,
                 "max_weight": round(max_w, 1),
@@ -501,8 +648,11 @@ def get_workouts_stats(conn, days: int = 90, exercise: str = "", ref_date: str |
         },
         "days": days,
         "sessions": daily_sessions,
+        "category_stats": category_stats,
+        "exercise_table": exercise_table,
         "exercises": exercises_list,
         "selected_exercise": selected_ex,
         "is_assisted_selected": is_assisted_exercise(selected_ex),
+        "is_multipower_selected": is_multipower_exercise(selected_ex),
         "progression": progression[-40:],
     }

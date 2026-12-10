@@ -52,13 +52,52 @@ body.locked #tabs { display: none; }
 
 @media (min-width: 860px) {
   #tabs { top: 0; bottom: auto; right: auto; width: 92px; flex-direction: column; gap: 4px; padding: 18px 8px;
-    border-top: 0; border-right: 1px solid var(--line); }
+    border-top: 0; border-right: 1px solid var(--line); height: 100vh; }
   #tabs .brand { display: flex; align-items: center; justify-content: center; margin-bottom: 14px; color: var(--accent); }
   #tabs button { flex: none; padding: 11px 0 9px; }
   #tabs button:hover { background: var(--card2); }
   body { padding-left: 92px; }
-  main { max-width: 760px; padding: 28px 32px 60px; }
+  main { max-width: 760px; padding: 28px 32px 60px; transition: max-width .2s ease; }
 }
+
+/* ===== Modo PC (pantalla ancha aprovechada) ===== */
+.pc-layout-btn { display: none !important; }
+@media (min-width: 960px) {
+  .pc-layout-btn { display: flex !important; margin-top: auto; border: 1px solid var(--line); }
+  .pc-layout-btn.on { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); background: color-mix(in srgb, var(--accent) 10%, transparent); }
+  body.pc-mode main { max-width: 1400px; padding: 26px 34px 60px; }
+  body.pc-mode .pc-grid-2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 18px; align-items: start; }
+  body.pc-mode .pc-grid-asym { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr); gap: 18px; align-items: start; }
+  body.pc-mode .pc-grid-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  body.pc-mode .pc-grid-cards > * { margin-bottom: 0 !important; }
+}
+
+/* ===== Calendario de Entrenos y Tablas Analíticas ===== */
+.w-cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 5px; }
+.w-cal-hdr { font-size: .7rem; font-weight: 700; color: var(--muted); text-align: center; padding-bottom: 4px; text-transform: uppercase; }
+.w-cal-cell {
+  border-radius: 9px; padding: 5px 4px; min-height: 44px; display: flex; flex-direction: column;
+  align-items: center; justify-content: space-between; border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--card2) 45%, transparent); font-size: .72rem; cursor: default;
+  transition: transform .1s ease, border-color .15s ease;
+}
+.w-cal-cell.empty { background: transparent; border-color: transparent; }
+.w-cal-cell.trained { cursor: pointer; }
+.w-cal-cell.trained:hover { transform: translateY(-1px); border-color: var(--text); }
+.w-cal-cell .dnum { font-weight: 700; font-size: .72rem; opacity: .9; }
+.w-cal-cell .dcat { font-size: .62rem; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.w-cal-cell .drel { font-size: .64rem; font-weight: 800; font-variant-numeric: tabular-nums; }
+.w-cal-legend { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; font-size: .75rem; color: var(--muted); }
+.w-cal-leg-item { display: inline-flex; align-items: center; gap: 5px; }
+.w-cal-dot { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+
+.ana-table-wrap { overflow-x: auto; }
+.ana-table { width: 100%; border-collapse: collapse; font-size: .82rem; font-variant-numeric: tabular-nums; }
+.ana-table th { text-align: left; padding: 8px 8px; color: var(--muted); font-size: .72rem; text-transform: uppercase; letter-spacing: .04em; border-bottom: 1px solid var(--line); }
+.ana-table th.r, .ana-table td.r { text-align: right; }
+.ana-table td { padding: 8px 8px; border-bottom: 1px solid color-mix(in srgb, var(--line) 55%, transparent); }
+.ana-table tr.clickable:hover { background: var(--card2); cursor: pointer; }
+.cat-pill { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 999px; font-size: .74rem; font-weight: 700; }
 
 /* ===== Tarjetas, listas ===== */
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 20px; padding: 16px; margin-bottom: 14px; box-shadow: var(--shadow); }

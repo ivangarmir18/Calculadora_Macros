@@ -576,6 +576,39 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(pdf_first.status_code, 200)
         self.assertTrue(pdf_first.data.startswith(b"%PDF"))
 
+    def test_multipower_and_smart_relative_stats(self):
+        csv_body = (
+            "Date,Exercise,Category,Weight,Weight Unit,Reps,Distance,Distance Unit,Time\n"
+            "2026-12-01,Sentadilla En Multipower,Legs,60,kg,10,,,\n"
+            "2026-12-01,Sentadilla En Multipower,Legs,60,kg,10,,,\n"
+            "2026-12-01,Sentadilla En Multipower,Legs,60,kg,10,,,\n"
+            "2026-12-08,Sentadilla En Multipower,Legs,65,kg,10,,,\n"
+            "2026-12-08,Sentadilla En Multipower,Legs,65,kg,10,,,\n"
+        ).encode("utf-8")
+        r = self.c.post(
+            "/api/workouts/import",
+            data={"file": (io.BytesIO(csv_body), "FitNotes_Export.csv")},
+            headers={"X-App-UI": "1"},
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(r.status_code, 200)
+
+        # Multipower suma +11.6 kg de barra (65 + 11.6 = 76.6 kg)
+        d8 = self.c.get("/api/workouts?date=2026-12-08").get_json()
+        sq = d8["exercises"][0]
+        self.assertTrue(sq["is_multipower"])
+        self.assertAlmostEqual(sq["sets"][0]["weight"], 76.6, places=1)
+        # Aunque hizo 2 series en vez de 3, subió el peso -> rendimiento relativo inteligente >= 95%
+        self.assertGreaterEqual(sq["relative_index"], 95.0)
+
+        stats = self.c.get("/api/workouts/stats?days=30&ref_date=2026-12-10").get_json()
+        self.assertTrue(len(stats["category_stats"]) >= 1)
+        self.assertEqual(stats["category_stats"][0]["category"], "Legs")
+        self.assertEqual(stats["category_stats"][0]["days"], 2)
+        self.assertEqual(stats["category_stats"][0]["sets"], 5)
+        self.assertTrue(len(stats["exercise_table"]) >= 1)
+        self.assertTrue(stats["exercise_table"][0]["is_multipower"])
+
 
 if __name__ == "__main__":
     unittest.main()
