@@ -564,6 +564,18 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(pdf_meals.status_code, 200)
         self.assertTrue(pdf_meals.data.startswith(b"%PDF"))
 
+        # Desde la primera comida registrada (since_first=1) y días personalizados (>365)
+        self.add(200, day="2026-10-01")
+        h_first = self.c.get("/api/history?since_first=1&date=2026-12-09").get_json()
+        self.assertEqual(h_first["first_entry_date"], "2026-10-01")
+        self.assertEqual(h_first["start_date"], "2026-10-01")
+        self.assertEqual(h_first["span_days"], 70)
+        self.assertEqual(h_first["logged_days"], 2)
+
+        pdf_first = self.c.get("/api/export/pdf?since_first=1&date=2026-12-09")
+        self.assertEqual(pdf_first.status_code, 200)
+        self.assertTrue(pdf_first.data.startswith(b"%PDF"))
+
 
 if __name__ == "__main__":
     unittest.main()

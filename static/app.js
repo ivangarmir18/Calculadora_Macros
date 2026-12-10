@@ -51,6 +51,8 @@ const state = {
   weightChartDays: 90,
   workoutDays: 90,
   workoutExercise: "",
+  workoutMetric: "1rm",
+  histSinceFirst: false,
   foodCat: "todos",
   presetCat: "todos",
 };
@@ -1639,14 +1641,19 @@ async function renderWorkouts() {
     relSeries.push({ date: dt, kcal: byDayRel[dt] || 0 });
   }
 
-  // Serie para gráfica lineal de progresión del ejercicio seleccionado (1RM estimado o peso efectivo máx)
-  const progPoints = prog.filter((p) => p.est_1rm > 0 || p.max_weight > 0).map((p) => ({
-    date: p.date,
-    kg: p.est_1rm > 0 ? p.est_1rm : p.max_weight,
-  }));
+  // Serie para gráfica lineal de progresión del ejercicio seleccionado (1RM est. / Peso máx. / Rend. Rel. %)
+  const metric = state.workoutMetric || "1rm";
+  const metricUnit = metric === "rel" ? "%" : "kg";
+  const progPoints = prog
+    .filter((p) => (metric === "rel" ? p.relative_index > 0 : (p.est_1rm > 0 || p.max_weight > 0)))
+    .map((p) => ({
+      date: p.date,
+      kg: metric === "rel" ? p.relative_index : (metric === "weight" ? p.max_weight : (p.est_1rm > 0 ? p.est_1rm : p.max_weight)),
+    }));
   const firstP = prog[0];
   const lastP = prog[prog.length - 1];
   const prWeight = prog.length ? Math.max(...prog.map((p) => p.max_weight)) : 0;
+  const pr1RM = prog.length ? Math.max(...prog.map((p) => p.est_1rm)) : 0;
 
   $("#view").innerHTML = `
     <h1>Entrenamientos (FitNotes)</h1>
@@ -1690,12 +1697,12 @@ async function renderWorkouts() {
             <div class="muted" style="font-size:.78rem">${sessions.length} sesiones · Base <b>100%</b> = tu media habitual en los ejercicios de ese día</div>
           </div>
         </div>
-        ${barChart(relSeries, 100)}
+        ${barChart(relSeries, 100, { mode: "workout" })}
       </div>
     ` : ""}
 
     ${exercises.length ? `
-      <h2>${icon("target", 15)} Progresión por Ejercicio (1RM Estimado)</h2>
+      <h2>${icon("target", 15)} Progresión por Ejercicio</h2>
       <div class="card">
         <label style="margin-top:0">Elige un ejercicio (${exercises.length} disponibles)</label>
         <select id="exSelect">
@@ -1703,15 +1710,23 @@ async function renderWorkouts() {
         </select>
         ${st.is_assisted_selected ? `<div class="muted" style="font-size:.76rem;margin-top:4px;color:var(--accent)">Peso efectivo calculado automáticamente: tu peso corporal en esa fecha menos el contrapeso de asistencia.</div>` : ""}
         ${prog.length ? `
-          <div class="row between" style="margin:12px 0 6px;flex-wrap:wrap;gap:8px">
-            <div><span class="big">${prWeight}</span> <span class="muted">${st.is_assisted_selected ? "kg efectivos máx" : "kg máx"}</span></div>
+          <div class="seg" style="margin:10px 0 6px">
+            <button class="${metric === "1rm" ? "on" : ""}" onclick="state.workoutMetric='1rm';renderWorkouts()">1RM Est.</button>
+            <button class="${metric === "weight" ? "on" : ""}" onclick="state.workoutMetric='weight';renderWorkouts()">Peso Máx.</button>
+            <button class="${metric === "rel" ? "on" : ""}" onclick="state.workoutMetric='rel';renderWorkouts()">Rend. Rel. (%)</button>
+          </div>
+          <div class="row between" style="margin:10px 0 6px;flex-wrap:wrap;gap:8px">
+            <div>
+              <span class="big">${metric === "1rm" ? pr1RM : metric === "weight" ? prWeight : (lastP?.relative_index || 100)}</span>
+              <span class="muted">${metric === "1rm" ? "kg 1RM máx" : metric === "weight" ? (st.is_assisted_selected ? "kg efectivos máx" : "kg máx") : "% últ. sesión"}</span>
+            </div>
             ${lastP && firstP && prog.length > 1 ? `<div class="chip" style="cursor:default;color:${lastP.est_1rm >= firstP.est_1rm ? "var(--accent)" : "var(--danger)"}">
               1RM est: ${firstP.est_1rm} → ${lastP.est_1rm} kg
             </div>` : ""}
           </div>
-          <div style="margin:8px 0">${lineChart(progPoints)}</div>
+          <div style="margin:8px 0">${lineChart(progPoints, { higherIsBetter: true, unit: metricUnit })}</div>
           <div class="muted" style="font-size:.78rem;margin-top:6px">
-            Últimas sesiones: ${prog.slice(-5).reverse().map((p) => `<b>${p.date.slice(5)}</b> (${p.max_weight}kg${p.relative_index ? ` · ${p.relative_index}%` : ""})`).join(" · ")}
+            Últimas sesiones: ${prog.slice(-5).reverse().map((p) => `<b>${p.date.slice(5)}</b> (${p.max_weight}kg · 1RM ${p.est_1rm}kg)`).join(" · ")}
           </div>
         ` : `<div class="muted" style="margin-top:10px">Este ejercicio no tiene series con peso registrado.</div>`}
       </div>
@@ -1839,11 +1854,18 @@ async function renderProgress() {
   }
 
   // --- MODO DÍAS (ULTRA RÁPIDO, LIGERO Y SIN BLOQUEOS) ---
+  const histUrl = state.histSinceFirst
+    ? `/api/history?since_first=1&date=${state.date}`
+    : `/api/history?days=${n}&date=${state.date}`;
   const [h, weights, s] = await Promise.all([
-    api("GET", `/api/history?days=${n}&date=${state.date}`),
+    api("GET", histUrl),
     syncWeightsJournal(),
     api("GET", "/api/settings"),
   ]);
+
+  const spanDays = state.histSinceFirst ? (h.span_days || n) : n;
+  const pdfQuery = state.histSinceFirst ? `since_first=1&date=${state.date}` : `days=${spanDays}&date=${state.date}`;
+  const periodDesc = state.histSinceFirst ? `Desde 1ª comida (${h.start_date} · ${spanDays}d)` : `${spanDays} días`;
 
   const g = h.goals, a = h.average, p = s.profile || {};
   const tdee = toNum(h.tdee || p.tdee || 3000);
@@ -1852,15 +1874,16 @@ async function renderProgress() {
   const weight = lastW ? lastW.kg : toNum(p.weight || 119);
   const byDate = Object.fromEntries(h.days.map((d) => [d.date, d]));
 
-  // Generar serie de forma segura con shiftDay (sin bucles while de riesgo)
+  // Generar serie de forma segura con shiftDay
   const series = [];
   const baseDate = state.date || isoDate(new Date());
-  for (let i = n - 1; i >= 0; i--) {
+  const barSpan = Math.min(spanDays, 120);
+  for (let i = barSpan - 1; i >= 0; i--) {
     const dt = shiftDay(baseDate, -i);
     series.push({ date: dt, kcal: byDate[dt]?.kcal || 0, goal: byDate[dt]?.goal_kcal || g.kcal });
   }
 
-  const wFrom = shiftDay(baseDate, -Math.max(n, 30));
+  const wFrom = state.histSinceFirst && h.first_entry_date ? h.first_entry_date : shiftDay(baseDate, -Math.max(spanDays, 30));
   const wSel = weights.filter((w) => w.date >= wFrom);
   const diff = a.kcal - g.kcal;
   const kc = a.protein * 4 + a.carbs * 4 + a.fat * 9;
@@ -1889,33 +1912,38 @@ async function renderProgress() {
         <div>
           <div class="row" style="gap:6px;margin-bottom:2px">
             <span class="combo-badge" style="background:var(--accent);color:var(--accent-ink)">${icon("download", 12)} Descargas en PDF</span>
-            <span class="muted" style="font-size:.78rem">· Periodo de ${n} días (${h.start_date || ""} a ${h.end_date || ""})</span>
+            <span class="muted" style="font-size:.78rem">· ${esc(periodDesc)} (${h.start_date || ""} a ${h.end_date || ""})</span>
           </div>
           <strong style="font-size:1.02rem;display:block;margin:2px 0">Descargar Informes en PDF</strong>
-          <div class="muted" style="font-size:.82rem">Descarga el PDF con el resumen gráfico o el desglose detallado de todas las comidas.</div>
+          <div class="muted" style="font-size:.82rem">Incluye comidas, macros, déficit y tus entrenamientos de FitNotes.</div>
         </div>
         <div class="row" style="gap:8px;flex-wrap:wrap">
-          <a class="btn primary" href="/api/export/pdf?days=${n}&date=${state.date}" download style="padding:9px 13px;font-size:.85rem">
-            ${icon("download", 15)} PDF Resumen (${n}d)
+          <a class="btn primary" href="/api/export/pdf?${pdfQuery}" download style="padding:9px 13px;font-size:.85rem">
+            ${icon("download", 15)} PDF Resumen (${spanDays}d)
           </a>
-          <a class="btn primary" href="/api/export/pdf?mode=meals&days=${n}&date=${state.date}" download style="padding:9px 13px;font-size:.85rem">
-            ${icon("download", 15)} PDF Desglose de Comidas (${n}d)
+          <a class="btn primary" href="/api/export/pdf?mode=meals&${pdfQuery}" download style="padding:9px 13px;font-size:.85rem">
+            ${icon("download", 15)} PDF Detallado (${spanDays}d)
           </a>
-          <a class="btn" href="/report?days=${n}&date=${state.date}" target="_blank" title="Ver en navegador" style="padding:9px 10px">
+          <a class="btn" href="/report?${pdfQuery}" target="_blank" title="Ver en navegador" style="padding:9px 10px">
             ${icon("eye", 15)}
           </a>
         </div>
       </div>
     </div>
 
-    <div class="seg" style="margin-bottom:14px">
-      ${[7, 30, 90].map((d) => `<button class="${d === n ? "on" : ""}" onclick="state.histMode='days';state.histDays=${d};renderProgress()">${d} días</button>`).join("")}
-      <button onclick="state.histMode='weeks';state.histWeeks=12;renderProgress()">12 semanas</button>
-      <button onclick="state.histMode='weeks';state.histWeeks=52;renderProgress()">52 semanas</button>
+    <div class="seg" style="margin-bottom:8px;flex-wrap:wrap">
+      ${[7, 30, 90].map((d) => `<button class="${!state.histSinceFirst && d === n ? "on" : ""}" onclick="state.histSinceFirst=false;state.histMode='days';state.histDays=${d};renderProgress()">${d} días</button>`).join("")}
+      <button class="${state.histSinceFirst ? "on" : ""}" onclick="state.histSinceFirst=true;state.histMode='days';renderProgress()">1ª comida</button>
+      <button onclick="state.histSinceFirst=false;state.histMode='weeks';state.histWeeks=12;renderProgress()">12 sem</button>
+      <button onclick="state.histSinceFirst=false;state.histMode='weeks';state.histWeeks=52;renderProgress()">52 sem</button>
+    </div>
+    <div class="row" style="gap:6px;margin-bottom:14px">
+      <input id="customHistDays" inputmode="numeric" placeholder="Nº días personalizado (ej. 45)" value="${!state.histSinceFirst && ![7, 30, 90].includes(n) ? n : ""}" style="flex:1;padding:7px 10px;font-size:.85rem">
+      <button type="button" class="btn small" id="applyCustomDays">${icon("check", 15)} Aplicar días</button>
     </div>
 
     <div class="card">
-      <div class="muted">Promedio diario · ${h.logged_days} día(s) con registros (últimos ${n} días)</div>
+      <div class="muted">Promedio diario · ${h.logged_days} día(s) con registros (${esc(periodDesc)})</div>
       <div class="row between" style="margin:8px 0 12px"><div><span class="big">${r0(a.kcal)}</span> <span class="muted">kcal</span></div>
         ${h.logged_days ? `<div class="chip" style="cursor:default;color:${diff > 0 ? "var(--danger)" : "var(--accent)"}">${diff > 0 ? "+" : ""}${r0(diff)} vs objetivo</div>` : ""}</div>
       ${barChart(series, g.kcal)}
@@ -1966,6 +1994,16 @@ async function renderProgress() {
       ${macroLine(d)}<div class="bar ${d.kcal > dg * 1.10 ? "over" : ""}"><i style="width:${Math.min(100, d.kcal / (dg || 1) * 100)}%;background:var(--kcal)"></i></div></div></div>`;
     }).join("") || emptyBox("chart", "Sin registros en este periodo.")}`;
 
+  const applyCustom = () => {
+    const val = Math.round(toNum($("#customHistDays")?.value));
+    if (!val || val < 1 || val > 3650) return toast("Introduce un número de días válido (1-3650)");
+    state.histSinceFirst = false;
+    state.histMode = "days";
+    state.histDays = val;
+    renderProgress();
+  };
+  $("#applyCustomDays")?.addEventListener("click", applyCustom);
+  $("#customHistDays")?.addEventListener("keydown", (e) => { if (e.key === "Enter") applyCustom(); });
   $("#saveW").onclick = async () => { const kg = toNum($("#wk").value); if (!kg) return toast("Escribe tu peso"); await api("POST", "/api/weights", { date: isoDate(new Date()), kg }); toast("Peso guardado", true); renderProgress(); };
 }
 

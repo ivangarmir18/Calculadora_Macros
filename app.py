@@ -436,13 +436,25 @@ def history():
     start_date = request.args.get("start_date") or request.args.get("from")
     end_date = request.args.get("end_date") or request.args.get("to")
     ref_date = request.args.get("date")
+    since_first = request.args.get("since_first") in ("1", "true", "yes")
     try:
-        days = max(1, min(int(request.args.get("days", 30)), 365))
+        days = max(1, min(int(request.args.get("days", 30)), 3650))
     except ValueError:
         abort(400, "days no válido")
     with get_conn() as conn:
-        tdee = float(get_setting(conn, "profile_tdee", "3000"))
-        if start_date and end_date:
+        first_row = conn.execute("SELECT MIN(date) as d FROM entries").fetchone()
+        first_entry_date = first_row["d"] if first_row and first_row["d"] else date.today().isoformat()
+        if since_first:
+            start = first_entry_date
+            end = valid_date(ref_date) if ref_date else date.today().isoformat()
+            if start > end:
+                start = end
+            sql = ("SELECT date, ROUND(SUM(kcal),1) kcal, ROUND(SUM(protein),1) protein, "
+                   "ROUND(SUM(carbs),1) carbs, ROUND(SUM(fat),1) fat, COUNT(*) n "
+                   "FROM entries WHERE date >= ? AND date <= ? "
+                   "GROUP BY date ORDER BY date DESC")
+            params = (start, end)
+        elif start_date and end_date:
             start = valid_date(start_date)
             end = valid_date(end_date)
             if start > end:
@@ -480,6 +492,7 @@ def history():
         end_g = db.get_goals_for_date(conn, end)
         avg = {k: round(sum(r[k] for r in data) / len(data), 1) if data else 0
                for k in ("kcal", "protein", "carbs", "fat")}
+        span_days = (datetime.strptime(end, "%Y-%m-%d").date() - datetime.strptime(start, "%Y-%m-%d").date()).days + 1
         return jsonify(
             days=data,
             average=avg,
@@ -489,6 +502,8 @@ def history():
             goal_history=db.list_goal_history(conn),
             start_date=start,
             end_date=end,
+            first_entry_date=first_entry_date,
+            span_days=max(1, span_days),
         )
 
 
@@ -498,8 +513,17 @@ def history_meals():
     start_date = request.args.get("start_date") or request.args.get("from")
     end_date = request.args.get("end_date") or request.args.get("to")
     ref_date = request.args.get("date")
+    since_first = request.args.get("since_first") in ("1", "true", "yes")
+    if since_first and not (start_date and end_date):
+        with get_conn() as conn:
+            r_first = conn.execute("SELECT MIN(date) as d FROM entries").fetchone()
+            start_date = r_first["d"] if r_first and r_first["d"] else target_date
+            end_date = target_date
+            if start_date > end_date:
+                start_date = end_date
+
     try:
-        days = max(1, min(int(request.args.get("days", 30)), 365))
+        days = max(1, min(int(request.args.get("days", 30)), 3650))
     except ValueError:
         days = 30
 
@@ -1269,7 +1293,7 @@ def export_csv():
             sql = "SELECT * FROM entries WHERE date >= ? AND date <= ? ORDER BY date, time, id"
             params = (valid_date(start_date), valid_date(end_date))
         elif days_arg:
-            days = max(1, min(int(days_arg), 365))
+            days = max(1, min(int(days_arg), 3650))
             ref = valid_date(request.args.get("date")) if request.args.get("date") else date.today().isoformat()
             start = (datetime.strptime(ref, "%Y-%m-%d").date() - timedelta(days=days - 1)).isoformat()
             sql = "SELECT * FROM entries WHERE date >= ? AND date <= ? ORDER BY date, time, id"
@@ -1309,8 +1333,17 @@ def export_pdf():
         resp.headers["Cache-Control"] = "no-store"
         return resp
 
+    since_first = request.args.get("since_first") in ("1", "true", "yes")
+    if since_first and not (start_date and end_date):
+        with get_conn() as conn:
+            r_first = conn.execute("SELECT MIN(date) as d FROM entries").fetchone()
+            start_date = r_first["d"] if r_first and r_first["d"] else target_date
+            end_date = target_date
+            if start_date > end_date:
+                start_date = end_date
+
     try:
-        days = max(1, min(int(request.args.get("days", 30)), 365))
+        days = max(1, min(int(request.args.get("days", 30)), 3650))
     except ValueError:
         days = 30
 
