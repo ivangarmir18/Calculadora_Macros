@@ -162,18 +162,30 @@ async function renderToday() {
 
   const workoutBlock = (wData.exercises && wData.exercises.length) ? `
     <div class="meal-head" style="margin-top:24px">
-      <h2>${icon("dumbbell", 16)} Entreno del día · ${wData.summary.total_sets} series · ${r0(wData.summary.total_volume)} kg vol.</h2>
+      <h2>${icon("dumbbell", 16)} Entreno · ${wData.summary.total_exercises} ej. · ${wData.summary.total_sets} series${wData.summary.relative_index ? ` · ${wData.summary.relative_index}% rend.` : ""}</h2>
       <button class="btn small ghost" onclick="go('workouts')">${icon("chart", 14)} Analizar</button>
     </div>
     ${wData.exercises.map((ex) => {
       const bs = ex.best_set;
-      const bestTxt = bs ? (bs.weight > 0 ? `Mejor: ${bs.weight} ${esc(bs.weight_unit)} × ${bs.reps}` : bs.distance > 0 ? `${bs.distance} ${esc(bs.distance_unit)}` : (bs.time || `${bs.reps} reps`)) : "";
+      let bestTxt = "";
+      if (bs) {
+        if (bs.is_dropset) bestTxt = `Mejor: Dropset ${bs.weight} kg (~21r)`;
+        else if (bs.is_assisted) bestTxt = `Mejor: ${bs.weight} kg ef. × ${bs.reps}`;
+        else if (bs.weight > 0) bestTxt = `Mejor: ${bs.weight} ${esc(bs.weight_unit)} × ${bs.reps}`;
+        else if (bs.distance > 0) bestTxt = `${bs.distance} ${esc(bs.distance_unit)}`;
+        else bestTxt = bs.time || `${bs.reps} reps`;
+      }
+      const diffTxt = ex.prev_diff_pct !== null && ex.prev_diff_pct !== undefined
+        ? `<span style="font-size:.74rem;font-weight:700;color:${ex.prev_diff_pct >= 0 ? "var(--accent)" : "var(--danger)"}">${ex.prev_diff_pct >= 0 ? "+" : ""}${ex.prev_diff_pct}% vs ant.</span>`
+        : (ex.relative_index ? `<span class="muted" style="font-size:.74rem">${ex.relative_index}% rel.</span>` : "");
       return `<div class="workout-card">
         <div class="row between">
           <div class="grow">
-            <div class="row" style="gap:6px;margin-bottom:2px">
+            <div class="row" style="gap:6px;margin-bottom:2px;flex-wrap:wrap">
               ${ex.category ? `<span class="ex-cat">${esc(ex.category)}</span>` : ""}
-              <span class="muted" style="font-size:.76rem">${ex.sets_count} serie(s)${ex.total_volume > 0 ? ` · <b>${r0(ex.total_volume)} kg</b> vol.` : ""}</span>
+              ${ex.is_assisted ? `<span class="ex-cat" style="background:color-mix(in srgb,var(--accent) 15%,transparent);color:var(--accent)">Asistida · BW ${ex.bodyweight}kg</span>` : ""}
+              <span class="muted" style="font-size:.76rem">${ex.sets_count} serie(s)</span>
+              ${diffTxt}
             </div>
             <div class="title" style="font-size:1rem">${esc(ex.exercise)}</div>
           </div>
@@ -181,11 +193,18 @@ async function renderToday() {
         </div>
         <div class="set-pills">
           ${ex.sets.map((s) => {
-            const isBest = bs && s.id === bs.id && ex.sets.length > 1 && (s.weight > 0 || s.reps > 0);
-            const label = s.weight > 0 ? `${s.weight}${esc(s.weight_unit)} × ${s.reps}`
-              : s.distance > 0 ? `${s.distance} ${esc(s.distance_unit)}${s.time ? " · " + esc(s.time) : ""}`
-              : s.time ? esc(s.time)
-              : `${s.reps} reps`;
+            const isBest = bs && s.id === bs.id && ex.sets.length > 1 && (s.weight > 0 || s.effective_reps > 0);
+            const label = s.is_dropset
+              ? `Dropset ${s.weight}kg (~21r: -25/-50%)`
+              : s.is_assisted
+                ? `${s.weight}kg ef. (asist. ${s.raw_weight}) × ${s.reps}`
+                : s.weight > 0
+                  ? `${s.weight}${esc(s.weight_unit)} × ${s.reps}`
+                  : s.distance > 0
+                    ? `${s.distance} ${esc(s.distance_unit)}${s.time ? " · " + esc(s.time) : ""}`
+                    : s.time
+                      ? esc(s.time)
+                      : `${s.reps} reps`;
             return `<span class="set-pill ${isBest ? "best" : ""}">${label}</span>`;
           }).join("")}
         </div>
@@ -1610,17 +1629,17 @@ async function renderWorkouts() {
   const prog = st.progression || [];
   state.workoutExercise = st.selected_exercise || "";
 
-  // Serie para gráfica de barras de volumen por día
-  const byDayVol = Object.fromEntries(sessions.map((s) => [s.date, s.volume]));
-  const avgVol = sessions.length ? sessions.reduce((a, s) => a + s.volume, 0) / sessions.length : 0;
+  // Serie para gráfica de barras de rendimiento relativo por sesión (Base 100% = tu media por ejercicio)
+  const byDayRel = Object.fromEntries(sessions.map((s) => [s.date, s.relative_index || 100]));
+  const avgRel = g.avg_relative_index || 100;
   const chartDays = Math.min(days, 60);
-  const volSeries = [];
+  const relSeries = [];
   for (let i = chartDays - 1; i >= 0; i--) {
     const dt = shiftDay(isoDate(new Date()), -i);
-    volSeries.push({ date: dt, kcal: byDayVol[dt] || 0 });
+    relSeries.push({ date: dt, kcal: byDayRel[dt] || 0 });
   }
 
-  // Serie para gráfica lineal de progresión del ejercicio seleccionado (1RM estimado o peso máx)
+  // Serie para gráfica lineal de progresión del ejercicio seleccionado (1RM estimado o peso efectivo máx)
   const progPoints = prog.filter((p) => p.est_1rm > 0 || p.max_weight > 0).map((p) => ({
     date: p.date,
     kg: p.est_1rm > 0 ? p.est_1rm : p.max_weight,
@@ -1631,7 +1650,7 @@ async function renderWorkouts() {
 
   $("#view").innerHTML = `
     <h1>Entrenamientos (FitNotes)</h1>
-    <p class="muted" style="margin-bottom:12px">Importa tu archivo <code>FitNotes_Export.csv</code> para analizar volumen, mejores marcas y cruzarlo con tus calorías diarias.</p>
+    <p class="muted" style="margin-bottom:12px">Comparativa relativa entre sesiones (base 100%), progresión real en asistidas (tu peso - ayuda) y dropsets estimados.</p>
 
     <div class="card" style="border-color:color-mix(in srgb, var(--accent) 35%, var(--line));background:color-mix(in srgb, var(--accent) 5%, var(--card))">
       <div class="row between" style="gap:10px;flex-wrap:wrap">
@@ -1655,7 +1674,7 @@ async function renderWorkouts() {
         <div class="bio-item"><div class="lbl">Días Entrenados</div><div class="val">${g.total_days || 0} días</div></div>
         <div class="bio-item"><div class="lbl">Series Totales</div><div class="val" style="color:var(--p)">${(g.total_sets || 0).toLocaleString("es-ES")}</div></div>
         <div class="bio-item"><div class="lbl">Ejercicios Distintos</div><div class="val">${g.total_exercises || 0}</div></div>
-        <div class="bio-item"><div class="lbl">Volumen Histórico</div><div class="val" style="color:var(--accent)">${r0((g.total_volume || 0) / 1000).toLocaleString("es-ES")} t</div></div>
+        <div class="bio-item"><div class="lbl">Rendimiento Relativo (${days}d)</div><div class="val" style="color:${avgRel >= 100 ? "var(--accent)" : "var(--p)"}">${avgRel}%</div></div>
       </div>
     </div>
 
@@ -1667,11 +1686,11 @@ async function renderWorkouts() {
       <div class="card">
         <div class="row between" style="margin-bottom:8px">
           <div>
-            <strong>${icon("chart", 15)} Volumen por Sesión (últimos ${chartDays} días)</strong>
-            <div class="muted" style="font-size:.78rem">${sessions.length} sesiones · Media: <b>${r0(avgVol).toLocaleString("es-ES")} kg</b>/sesión</div>
+            <strong>${icon("chart", 15)} Rendimiento Relativo por Sesión (últimos ${chartDays} días)</strong>
+            <div class="muted" style="font-size:.78rem">${sessions.length} sesiones · Base <b>100%</b> = tu media habitual en los ejercicios de ese día</div>
           </div>
         </div>
-        ${barChart(volSeries, avgVol || 5000)}
+        ${barChart(relSeries, 100)}
       </div>
     ` : ""}
 
@@ -1680,18 +1699,19 @@ async function renderWorkouts() {
       <div class="card">
         <label style="margin-top:0">Elige un ejercicio (${exercises.length} disponibles)</label>
         <select id="exSelect">
-          ${exercises.map((e) => `<option value="${esc(e.name)}" ${e.name === state.workoutExercise ? "selected" : ""}>${esc(e.name)} (${e.sets} series)</option>`).join("")}
+          ${exercises.map((e) => `<option value="${esc(e.name)}" ${e.name === state.workoutExercise ? "selected" : ""}>${esc(e.name)} (${e.sets} series)${e.is_assisted ? " · Asistida" : ""}</option>`).join("")}
         </select>
+        ${st.is_assisted_selected ? `<div class="muted" style="font-size:.76rem;margin-top:4px;color:var(--accent)">Peso efectivo calculado automáticamente: tu peso corporal en esa fecha menos el contrapeso de asistencia.</div>` : ""}
         ${prog.length ? `
           <div class="row between" style="margin:12px 0 6px;flex-wrap:wrap;gap:8px">
-            <div><span class="big">${prWeight}</span> <span class="muted">kg máx</span></div>
+            <div><span class="big">${prWeight}</span> <span class="muted">${st.is_assisted_selected ? "kg efectivos máx" : "kg máx"}</span></div>
             ${lastP && firstP && prog.length > 1 ? `<div class="chip" style="cursor:default;color:${lastP.est_1rm >= firstP.est_1rm ? "var(--accent)" : "var(--danger)"}">
               1RM est: ${firstP.est_1rm} → ${lastP.est_1rm} kg
             </div>` : ""}
           </div>
           <div style="margin:8px 0">${lineChart(progPoints)}</div>
           <div class="muted" style="font-size:.78rem;margin-top:6px">
-            Últimas sesiones: ${prog.slice(-5).reverse().map((p) => `<b>${p.date.slice(5)}</b> (${p.max_weight}kg · ${p.sets}s)`).join(" · ")}
+            Últimas sesiones: ${prog.slice(-5).reverse().map((p) => `<b>${p.date.slice(5)}</b> (${p.max_weight}kg${p.relative_index ? ` · ${p.relative_index}%` : ""})`).join(" · ")}
           </div>
         ` : `<div class="muted" style="margin-top:10px">Este ejercicio no tiene series con peso registrado.</div>`}
       </div>
@@ -1705,7 +1725,7 @@ async function renderWorkouts() {
           <div class="title" style="text-transform:capitalize">${parseISO(s.date).toLocaleDateString("es-ES", { weekday: "short", day: "numeric", month: "short", year: "numeric" })}</div>
           <div class="muted" style="font-size:.78rem">${s.exercises_count} ejercicios · ${s.sets} series${s.categories.length ? ` · ${esc(s.categories.slice(0, 3).join(", "))}` : ""}</div>
         </div>
-        <div class="kcal-tag" style="color:var(--p)">${r0(s.volume).toLocaleString("es-ES")}<small>kg</small></div>
+        <div class="kcal-tag" style="color:${(s.relative_index || 100) >= 100 ? "var(--accent)" : "var(--p)"}">${r0(s.relative_index || 100)}<small>% rel</small></div>
       </div>
     `).join("") || emptyBox("dumbbell", "Aún no has importado entrenamientos.<br>Pulsa <b>Subir CSV</b> para importar tu historial de FitNotes.")}
   `;

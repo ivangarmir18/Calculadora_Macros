@@ -519,6 +519,51 @@ class ApiTest(unittest.TestCase):
         # Limpiar PIN para no afectar otros tests
         self.c.post("/api/auth/pin", json={"pin": "", "current": "4321"})
 
+    def test_workouts_assisted_dropset_relative_and_pdf(self):
+        # Peso corporal 115 kg en 2026-12-09 y comida ese día
+        self.c.post("/api/weights", json={"date": "2026-12-09", "kg": 115.0})
+        self.add(300, day="2026-12-09")
+
+        csv_body = (
+            "Date,Exercise,Category,Weight,Weight Unit,Reps,Distance,Distance Unit,Time\n"
+            "2026-12-05,Press Banca,Pecho,60.0,kg,10,,,\n"
+            "2026-12-09,Press Banca,Pecho,60.0,kg,0,,,\n"  # Dropset: 60 * 15.75 = 945.0
+            "2026-12-09,Dominadas Asistidas,Espalda,40.0,kg,8,,,\n"  # Peso efectivo = 115 - 40 = 75.0 kg
+        ).encode("utf-8")
+
+        r = self.c.post(
+            "/api/workouts/import",
+            data={"file": (io.BytesIO(csv_body), "FitNotes_Export.csv")},
+            headers={"X-App-UI": "1"},
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(r.status_code, 200)
+
+        day_w = self.c.get("/api/workouts?date=2026-12-09").get_json()
+        ex_map = {e["exercise"]: e for e in day_w["exercises"]}
+
+        # Dropset: 60 kg con 0 reps -> 21 reps efectivas, vol = 945.0, +57.5% vs sesión anterior (600)
+        bench = ex_map["Press Banca"]
+        self.assertTrue(bench["sets"][0]["is_dropset"])
+        self.assertEqual(bench["sets"][0]["effective_reps"], 21)
+        self.assertAlmostEqual(bench["total_volume"], 945.0, places=1)
+        self.assertAlmostEqual(bench["prev_diff_pct"], 57.5, places=1)
+
+        # Dominadas asistidas: 115 - 40 = 75.0 kg efectivos
+        pull = ex_map["Dominadas Asistidas"]
+        self.assertTrue(pull["is_assisted"])
+        self.assertAlmostEqual(pull["sets"][0]["weight"], 75.0, places=1)
+        self.assertAlmostEqual(pull["total_volume"], 75.0 * 8, places=1)
+
+        # Los PDFs de macros incluyen los entrenamientos sin errores
+        pdf_proc = self.c.get("/api/export/pdf?date=2026-12-09&days=7")
+        self.assertEqual(pdf_proc.status_code, 200)
+        self.assertTrue(pdf_proc.data.startswith(b"%PDF"))
+
+        pdf_meals = self.c.get("/api/export/pdf?mode=meals&date=2026-12-09&days=7")
+        self.assertEqual(pdf_meals.status_code, 200)
+        self.assertTrue(pdf_meals.data.startswith(b"%PDF"))
+
 
 if __name__ == "__main__":
     unittest.main()

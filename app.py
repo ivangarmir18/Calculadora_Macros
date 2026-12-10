@@ -660,7 +660,7 @@ def list_workouts():
             raw_rows = rows(conn.execute(
                 "SELECT * FROM workouts WHERE date = ? ORDER BY id ASC", (day,)
             ))
-            summarized = workouts.summarize_day_workouts(raw_rows)
+            summarized = workouts.summarize_day_workouts(raw_rows, conn=conn, day=day)
             return jsonify(date=day, workouts=raw_rows, **summarized)
     try:
         days = max(1, min(int(request.args.get("days", 90)), 3650))

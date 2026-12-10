@@ -8,6 +8,7 @@ from datetime import date, datetime, timedelta
 from fpdf import FPDF, XPos, YPos
 
 import db
+import workouts
 
 
 class MacroPDF(FPDF):
@@ -88,6 +89,9 @@ def generate_macro_pdf(conn, target_date=None, days_range=30, start_date=None, e
         r["date"]: r["kg"]
         for r in conn.execute(weights_sql, (date_strs[0], date_strs[-1])).fetchall()
     }
+
+    # Consultar entrenamientos en el rango (con peso efectivo en asistidas, dropsets y volumen relativo)
+    workouts_by_date = workouts.get_workouts_by_day_summary(conn, date_strs[0], date_strs[-1])
 
     # Combinar información por día con el objetivo/TDEE vigente en cada fecha
     period_days = []
@@ -384,8 +388,8 @@ def generate_macro_pdf(conn, target_date=None, days_range=30, start_date=None, e
 
     # Ancho de columnas: total = 190 mm
     # Fecha: 28 mm, Kcal: 18 mm, Mini Barra: 24 mm, Déficit: 24 mm, P: 18 mm, C: 18 mm, F: 18 mm, Peso: 22 mm, Comidas: 20 mm
-    col_w = [26, 18, 24, 24, 18, 18, 18, 22, 22]
-    headers = ["Fecha", "Kcal", "Progreso", "Déficit vs TDEE", "Prot (g)", "Hidr (g)", "Grasa (g)", "Peso (kg)", "Registros"]
+    col_w = [23, 17, 21, 22, 17, 17, 17, 20, 36]
+    headers = ["Fecha", "Kcal", "Progreso", "Déficit vs TDEE", "Prot (g)", "Hidr (g)", "Grasa (g)", "Peso (kg)", "Entreno"]
 
     def print_table_header():
         pdf.set_fill_color(30, 41, 59)
@@ -418,6 +422,15 @@ def generate_macro_pdf(conn, target_date=None, days_range=30, start_date=None, e
         row_y = pdf.get_y()
         row_h = 5.2
 
+        w_info = workouts_by_date.get(d["date"])
+        if w_info:
+            rel_txt = f" ({w_info['relative_index']:.0f}%)" if w_info.get("relative_index") else ""
+            status_txt = f"{w_info['exercises_count']}ej {w_info['sets_count']}s{rel_txt}"
+        elif d["has_data"]:
+            status_txt = "Descanso"
+        else:
+            status_txt = "Sin datos"
+
         if d["has_data"]:
             kcal_str = f"{d['kcal']:.0f}"
             def_val = d.get("tdee", tdee) - d["kcal"]
@@ -426,7 +439,6 @@ def generate_macro_pdf(conn, target_date=None, days_range=30, start_date=None, e
             c_str = f"{d['carbs']:.1f}"
             f_str = f"{d['fat']:.1f}"
             w_str = f"{d['weight']:.1f} kg" if d["weight"] else "-"
-            status_txt = "Registrado"
         else:
             kcal_str = "-"
             def_str = "-"
@@ -434,7 +446,6 @@ def generate_macro_pdf(conn, target_date=None, days_range=30, start_date=None, e
             c_str = "-"
             f_str = "-"
             w_str = f"{d['weight']:.1f} kg" if d["weight"] else "-"
-            status_txt = "Sin datos"
 
         # Celda 0: Fecha
         pdf.cell(col_w[0], row_h, date_formatted, border=1, fill=fill, align="L")
@@ -487,9 +498,13 @@ def generate_macro_pdf(conn, target_date=None, days_range=30, start_date=None, e
             pdf.set_text_color(140, 140, 140)
         pdf.cell(col_w[7], row_h, w_str, border=1, fill=fill, align="C")
 
-        # Celda 8: Estado
-        pdf.set_font("helvetica", "", 7)
-        pdf.set_text_color(100, 116, 139) if d["has_data"] else pdf.set_text_color(160, 160, 160)
+        # Celda 8: Entreno
+        pdf.set_font("helvetica", "B" if w_info else "", 7)
+        if w_info:
+            rel_v = w_info.get("relative_index") or 100
+            pdf.set_text_color(16, 185, 129) if rel_v >= 100 else pdf.set_text_color(37, 99, 235)
+        else:
+            pdf.set_text_color(100, 116, 139) if d["has_data"] else pdf.set_text_color(160, 160, 160)
         pdf.cell(col_w[8], row_h, status_txt, border=1, fill=fill, align="C")
 
         pdf.ln()
@@ -1047,6 +1062,7 @@ def generate_meals_detail_pdf(conn, target_date=None, days_range=30, start_date=
             (date_strs[0], date_strs[-1])
         ).fetchall()
     ]
+    workouts_by_date = workouts.get_workouts_by_day_summary(conn, date_strs[0], date_strs[-1])
 
     title_text = f"Desglose Detallado de Comidas - {days_range} Dias"
     pdf = MacroPDF(title_text)
@@ -1066,6 +1082,7 @@ def generate_meals_detail_pdf(conn, target_date=None, days_range=30, start_date=
 
     total_entries_count = len(entries_rows)
     dates_with_entries = sorted(list(set(r["date"] for r in entries_rows)), reverse=True)
+    dates_with_activity = sorted(list(set(r["date"] for r in entries_rows) | set(workouts_by_date.keys())), reverse=True)
     total_kcal = sum(float(r["kcal"] or 0) for r in entries_rows)
     avg_kcal = (total_kcal / len(dates_with_entries)) if dates_with_entries else 0.0
     total_deficit = sum(
@@ -1117,10 +1134,10 @@ def generate_meals_detail_pdf(conn, target_date=None, days_range=30, start_date=
             pdf.cell(w, 5.2, h, border=1, fill=True, align="C" if w <= 26 else ("L" if w > 50 else "R"))
         pdf.ln()
 
-    if not dates_with_entries:
+    if not dates_with_activity:
         pdf.set_font("helvetica", "I", 10)
         pdf.set_text_color(140, 140, 140)
-        pdf.cell(0, 14, "No hay comidas ni alimentos registrados en el periodo seleccionado.", align="C")
+        pdf.cell(0, 14, "No hay comidas ni entrenamientos registrados en el periodo seleccionado.", align="C")
     else:
         entries_by_day = {}
         for r in entries_rows:
@@ -1128,8 +1145,9 @@ def generate_meals_detail_pdf(conn, target_date=None, days_range=30, start_date=
 
         weekday_es = ["Lunes", "Martes", "Miercoles", "Jueves", "Viernes", "Sabado", "Domingo"]
 
-        for d_str in dates_with_entries:
-            d_entries = entries_by_day[d_str]
+        for d_str in dates_with_activity:
+            d_entries = entries_by_day.get(d_str, [])
+            w_info = workouts_by_date.get(d_str)
             day_kcal = sum(float(e["kcal"] or 0) for e in d_entries)
             day_p = sum(float(e["protein"] or 0) for e in d_entries)
             day_c = sum(float(e["carbs"] or 0) for e in d_entries)
@@ -1151,63 +1169,105 @@ def generate_meals_detail_pdf(conn, target_date=None, days_range=30, start_date=
             pdf.set_draw_color(203, 213, 225)
             pdf.set_text_color(15, 23, 42)
             pdf.set_font("helvetica", "B", 8)
-            banner_text = f"  {day_label}  -  Total: {day_kcal:.0f} kcal  (Deficit: {def_str} vs TDEE {tdee:.0f}){w_str}"
+            banner_text = f"  {day_label}  -  Total: {day_kcal:.0f} kcal  (Deficit: {def_str} vs TDEE {day_tdee:.0f}){w_str}"
             pdf.cell(190, 6, banner_text, border=1, fill=True, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
 
-            print_tbl_header()
+            if d_entries:
+                print_tbl_header()
 
-            fill_row = False
-            for e in d_entries:
-                if pdf.get_y() > 275:
-                    pdf.add_page()
-                    print_tbl_header()
+                fill_row = False
+                for e in d_entries:
+                    if pdf.get_y() > 275:
+                        pdf.add_page()
+                        print_tbl_header()
 
-                pdf.set_fill_color(250, 250, 252) if fill_row else pdf.set_fill_color(255, 255, 255)
-                pdf.set_text_color(30, 41, 59)
-                pdf.set_font("helvetica", "", 7.5)
-                row_h = 4.8
+                    pdf.set_fill_color(250, 250, 252) if fill_row else pdf.set_fill_color(255, 255, 255)
+                    pdf.set_text_color(30, 41, 59)
+                    pdf.set_font("helvetica", "", 7.5)
+                    row_h = 4.8
 
-                meal_txt = (e["meal"] or "otro").capitalize()
-                pdf.cell(tbl_w[0], row_h, meal_txt, border=1, fill=fill_row, align="C")
+                    meal_txt = (e["meal"] or "otro").capitalize()
+                    pdf.cell(tbl_w[0], row_h, meal_txt, border=1, fill=fill_row, align="C")
 
-                fname = (e["name"] or "").strip()
-                if len(fname) > 52:
-                    fname = fname[:49] + "..."
+                    fname = (e["name"] or "").strip()
+                    if len(fname) > 52:
+                        fname = fname[:49] + "..."
+                    pdf.set_font("helvetica", "B", 7.5)
+                    pdf.cell(tbl_w[1], row_h, f" {fname}", border=1, fill=fill_row, align="L")
+
+                    qty_txt = f"{round(float(e['grams']))} g" if e.get("grams") else ("Solo kcal" if e.get("kind") == "quick" else "-")
+                    pdf.set_font("helvetica", "", 7.5)
+                    pdf.cell(tbl_w[2], row_h, qty_txt, border=1, fill=fill_row, align="C")
+
+                    pdf.set_font("helvetica", "B", 7.5)
+                    pdf.set_text_color(234, 88, 12)
+                    pdf.cell(tbl_w[3], row_h, f"{round(float(e['kcal'] or 0))} ", border=1, fill=fill_row, align="R")
+
+                    pdf.set_font("helvetica", "", 7.2)
+                    pdf.set_text_color(37, 99, 235)
+                    pdf.cell(tbl_w[4], row_h, f"{float(e['protein'] or 0):.1f} ", border=1, fill=fill_row, align="R")
+                    pdf.set_text_color(217, 119, 6)
+                    pdf.cell(tbl_w[5], row_h, f"{float(e['carbs'] or 0):.1f} ", border=1, fill=fill_row, align="R")
+                    pdf.set_text_color(219, 39, 119)
+                    pdf.cell(tbl_w[6], row_h, f"{float(e['fat'] or 0):.1f} ", border=1, fill=fill_row, align="R")
+
+                    pdf.ln()
+                    fill_row = not fill_row
+
+                pdf.set_fill_color(248, 250, 252)
                 pdf.set_font("helvetica", "B", 7.5)
-                pdf.cell(tbl_w[1], row_h, f" {fname}", border=1, fill=fill_row, align="L")
-
-                qty_txt = f"{round(float(e['grams']))} g" if e.get("grams") else ("Solo kcal" if e.get("kind") == "quick" else "-")
-                pdf.set_font("helvetica", "", 7.5)
-                pdf.cell(tbl_w[2], row_h, qty_txt, border=1, fill=fill_row, align="C")
-
-                pdf.set_font("helvetica", "B", 7.5)
+                pdf.set_text_color(15, 23, 42)
+                pdf.cell(tbl_w[0] + tbl_w[1] + tbl_w[2], 5.0, f"TOTAL {d_str} ", border=1, fill=True, align="R")
                 pdf.set_text_color(234, 88, 12)
-                pdf.cell(tbl_w[3], row_h, f"{round(float(e['kcal'] or 0))} ", border=1, fill=fill_row, align="R")
-
-                pdf.set_font("helvetica", "", 7.2)
+                pdf.cell(tbl_w[3], 5.0, f"{day_kcal:.0f} ", border=1, fill=True, align="R")
                 pdf.set_text_color(37, 99, 235)
-                pdf.cell(tbl_w[4], row_h, f"{float(e['protein'] or 0):.1f} ", border=1, fill=fill_row, align="R")
+                pdf.cell(tbl_w[4], 5.0, f"{day_p:.1f} ", border=1, fill=True, align="R")
                 pdf.set_text_color(217, 119, 6)
-                pdf.cell(tbl_w[5], row_h, f"{float(e['carbs'] or 0):.1f} ", border=1, fill=fill_row, align="R")
+                pdf.cell(tbl_w[5], 5.0, f"{day_c:.1f} ", border=1, fill=True, align="R")
                 pdf.set_text_color(219, 39, 119)
-                pdf.cell(tbl_w[6], row_h, f"{float(e['fat'] or 0):.1f} ", border=1, fill=fill_row, align="R")
+                pdf.cell(tbl_w[6], 5.0, f"{day_f:.1f} ", border=1, fill=True, align="R")
+                pdf.ln(3)
 
-                pdf.ln()
-                fill_row = not fill_row
-
-            pdf.set_fill_color(248, 250, 252)
-            pdf.set_font("helvetica", "B", 7.5)
-            pdf.set_text_color(15, 23, 42)
-            pdf.cell(tbl_w[0] + tbl_w[1] + tbl_w[2], 5.0, f"TOTAL {d_str} ", border=1, fill=True, align="R")
-            pdf.set_text_color(234, 88, 12)
-            pdf.cell(tbl_w[3], 5.0, f"{day_kcal:.0f} ", border=1, fill=True, align="R")
-            pdf.set_text_color(37, 99, 235)
-            pdf.cell(tbl_w[4], 5.0, f"{day_p:.1f} ", border=1, fill=True, align="R")
-            pdf.set_text_color(217, 119, 6)
-            pdf.cell(tbl_w[5], 5.0, f"{day_c:.1f} ", border=1, fill=True, align="R")
-            pdf.set_text_color(219, 39, 119)
-            pdf.cell(tbl_w[6], 5.0, f"{day_f:.1f} ", border=1, fill=True, align="R")
-            pdf.ln(7)
+            if w_info and w_info.get("exercises"):
+                if pdf.get_y() > 260:
+                    pdf.add_page()
+                rel_s = f" | Rend. Relativo: {w_info['relative_index']:.0f}%" if w_info.get("relative_index") else ""
+                pdf.set_fill_color(236, 253, 245)
+                pdf.set_text_color(6, 95, 70)
+                pdf.set_font("helvetica", "B", 7.5)
+                pdf.cell(190, 5.2, f"  ENTRENO ({w_info['exercises_count']} ej. - {w_info['sets_count']} series{rel_s})", border=1, fill=True, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+                for ex in w_info["exercises"]:
+                    if pdf.get_y() > 275:
+                        pdf.add_page()
+                    bs = ex.get("best_set") or {}
+                    if bs.get("is_dropset"):
+                        best_txt = f"Dropset {bs['weight']:.1f} kg (~21r)"
+                    elif bs.get("is_assisted"):
+                        best_txt = f"{bs['weight']:.1f} kg ef. x {bs['reps']} (asist. {bs['raw_weight']:.0f})"
+                    elif bs.get("weight", 0) > 0:
+                        best_txt = f"{bs['weight']:.1f} {bs.get('weight_unit','kg')} x {bs['reps']}"
+                    elif bs.get("distance", 0) > 0:
+                        best_txt = f"{bs['distance']} {bs.get('distance_unit','')}"
+                    elif bs.get("time"):
+                        best_txt = bs["time"]
+                    else:
+                        best_txt = f"{bs.get('reps', 0)} reps"
+                    ex_rel = f"{ex['relative_index']:.0f}%" if ex.get("relative_index") else "-"
+                    pdf.set_fill_color(255, 255, 255)
+                    pdf.set_text_color(30, 41, 59)
+                    pdf.set_font("helvetica", "B", 7.2)
+                    ex_nm = ex["exercise"][:45] + ("..." if len(ex["exercise"]) > 45 else "")
+                    pdf.cell(85, 4.6, f" {ex_nm}", border=1, fill=True, align="L")
+                    pdf.set_font("helvetica", "", 7.2)
+                    pdf.cell(28, 4.6, f"{ex.get('category','')[:16]}", border=1, fill=True, align="C")
+                    pdf.cell(18, 4.6, f"{ex['sets_count']} series", border=1, fill=True, align="C")
+                    pdf.cell(41, 4.6, best_txt[:26], border=1, fill=True, align="C")
+                    pdf.set_font("helvetica", "B", 7.2)
+                    pdf.cell(18, 4.6, ex_rel, border=1, fill=True, align="C")
+                    pdf.ln()
+                pdf.ln(3)
+            else:
+                pdf.ln(4)
 
     buf = io.BytesIO()
     pdf.output(buf)
