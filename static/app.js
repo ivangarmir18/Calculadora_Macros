@@ -238,7 +238,7 @@ async function renderToday() {
       <button class="icon-btn" onclick="changeDay(1)" aria-label="Día siguiente">${icon("right", 22)}</button>
     </div>
     <div class="pc-grid-asym">
-      <div>
+      <div class="pc-sticky">
         <div class="card">
           <div class="summary">
             <div class="ring-wrap">${ringChart(t.kcal, g.kcal)}
@@ -1139,12 +1139,12 @@ async function renderPresets() {
     <button class="btn primary block" style="margin:10px 0 16px" onclick="editPreset()">${icon("plus", 18)} Crear nuevo preset / combo</button>
 
     <h2>${icon("zap", 15)} Platos Típicos (Combos Frecuentes)</h2>
-    <div id="combosList">
+    <div id="combosList" class="pc-grid-cards">
       ${filteredCombos.map(comboCardHtml).join("") || emptyBox("zap", "No hay combos en esta categoría.")}
     </div>
 
     ${filteredOthers.length ? `<h2>${icon("bookmark", 15)} Mis Otros Presets Personalizados</h2>
-      <div id="customPresetsList">${filteredOthers.map(presetRowHtml).join("")}</div>` : ""}`;
+      <div id="customPresetsList" class="pc-grid-cards">${filteredOthers.map(presetRowHtml).join("")}</div>` : ""}`;
 
   $$("#presetCatFilter .cat-chip").forEach((b) => b.onclick = () => {
     $$("#presetCatFilter .cat-chip").forEach((x) => x.classList.remove("on"));
@@ -1262,7 +1262,7 @@ async function renderFoods() {
     </div>
     ${categoryChips(state.foodCat, "foodCatFilter")}
     <div class="search"><span>${icon("search", 18)}</span><input id="fq" placeholder="Buscar en alimentos…" value="${esc(state.foodQuery)}"></div>
-    <div id="fl" style="margin-top:12px"></div>`;
+    <div id="fl" class="pc-grid-cards" style="margin-top:12px"></div>`;
 
   const draw = () => {
     const q = $("#fq").value.trim().toLowerCase(); state.foodQuery = $("#fq").value;
@@ -1457,7 +1457,7 @@ async function renderWeights() {
     <p class="muted" style="margin-bottom:12px">Apunta tu peso de hoy o rellena días anteriores si se te olvidó. Todo se sincroniza en la base de datos y en las gráficas de progreso.</p>
 
     <div class="pc-grid-asym">
-      <div>
+      <div class="pc-sticky">
         <div class="bio-card">
           <div class="row between">
             <strong>${icon("gauge", 16)} Resumen de Evolución</strong>
@@ -1528,7 +1528,7 @@ async function renderWeights() {
       </div>
     </div>
 
-    <div id="weightDayList" class="pc-grid-cards">
+    <div id="weightDayList" class="pc-grid-3">
       ${dayRows.map((r) => {
         const dLabel = parseISO(r.date).toLocaleDateString("es-ES", { weekday: "short", day: "numeric", month: "short" });
         const badge = r.isToday ? "Hoy · " : r.isYesterday ? "Ayer · " : "";
@@ -1755,77 +1755,48 @@ async function renderWorkouts() {
   const pr1RM = prog.length ? Math.max(...prog.map((p) => p.est_1rm)) : 0;
 
   $("#view").innerHTML = `
-    <h1>Entrenamientos (FitNotes)</h1>
-    <p class="muted" style="margin-bottom:12px">Rendimiento relativo inteligente (50% fuerza 1RM · 30% calidad/serie · 20% volumen ajustado), Multipower +11.6 kg barra, asistidas y dropsets.</p>
-
-    <div class="pc-grid-2">
+    <div class="pc-topbar">
       <div>
-        <div class="card" style="border-color:color-mix(in srgb, var(--accent) 35%, var(--line));background:color-mix(in srgb, var(--accent) 5%, var(--card))">
-          <div class="row between" style="gap:10px;flex-wrap:wrap">
-            <div class="grow">
-              <strong>${icon("upload", 16)} Importar CSV de FitNotes</strong>
-              <div class="muted" style="font-size:.82rem">Corrige acentos UTF-8 automáticamente y evita duplicados por fecha.</div>
-            </div>
-            <div>
-              <button class="btn primary" id="btnPickFitNotes">${icon("upload", 16)} Subir CSV</button>
-              <input id="fitNotesFile" type="file" accept=".csv,text/csv" class="hidden">
-            </div>
-          </div>
-        </div>
-
-        <div class="bio-card">
-          <div class="row between">
-            <strong>${icon("dumbbell", 16)} Resumen Histórico</strong>
-            ${g.last_date ? `<span class="combo-badge" style="background:var(--accent);color:var(--accent-ink)">Último: ${g.last_date}</span>` : ""}
-          </div>
-          <div class="bio-grid">
-            <div class="bio-item"><div class="lbl">Días Entrenados</div><div class="val">${g.total_days || 0} días</div></div>
-            <div class="bio-item"><div class="lbl">Series Totales</div><div class="val" style="color:var(--p)">${(g.total_sets || 0).toLocaleString("es-ES")}</div></div>
-            <div class="bio-item"><div class="lbl">Ejercicios Distintos</div><div class="val">${g.total_exercises || 0}</div></div>
-            <div class="bio-item"><div class="lbl">Eficiencia (${days}d)</div><div class="val" style="color:${avgRel >= 100 ? "var(--accent)" : "var(--p)"}">${avgRel}%</div></div>
-          </div>
-        </div>
-
-        <div class="seg" style="margin-bottom:14px">
-          ${[30, 90, 180, 365].map((d) => `<button class="${d === days ? "on" : ""}" onclick="state.workoutDays=${d};renderWorkouts()">${d} días</button>`).join("")}
-        </div>
+        <h1>Entrenamientos (FitNotes)</h1>
+        <p class="muted" style="margin:2px 0 0">Rendimiento relativo inteligente (50% fuerza 1RM · 30% calidad/serie · 20% volumen ajustado), Multipower +11.6 kg, asistidas y dropsets.</p>
       </div>
+      <div class="row" style="gap:8px;flex-wrap:wrap">
+        <div class="seg" style="width:auto">
+          ${[30, 90, 180, 365].map((d) => `<button style="padding:7px 11px;font-size:.8rem" class="${d === days ? "on" : ""}" onclick="state.workoutDays=${d};renderWorkouts()">${d}d</button>`).join("")}
+        </div>
+        <button class="btn primary" id="btnPickFitNotes" style="padding:8px 14px;font-size:.86rem">${icon("upload", 16)} Subir CSV</button>
+        <input id="fitNotesFile" type="file" accept=".csv,text/csv" class="hidden">
+      </div>
+    </div>
 
-      ${sessions.length ? `
+    <div class="bio-card" style="margin-bottom:16px">
+      <div class="row between">
+        <strong>${icon("dumbbell", 16)} Resumen Histórico</strong>
+        ${g.last_date ? `<span class="combo-badge" style="background:var(--accent);color:var(--accent-ink)">Último: ${g.last_date}</span>` : ""}
+      </div>
+      <div class="bio-grid pc-kpi-row">
+        <div class="bio-item"><div class="lbl">Días Entrenados</div><div class="val">${g.total_days || 0} días</div></div>
+        <div class="bio-item"><div class="lbl">Series Totales</div><div class="val" style="color:var(--p)">${(g.total_sets || 0).toLocaleString("es-ES")}</div></div>
+        <div class="bio-item"><div class="lbl">Ejercicios Distintos</div><div class="val">${g.total_exercises || 0}</div></div>
+        <div class="bio-item"><div class="lbl">Eficiencia (${days}d)</div><div class="val" style="color:${avgRel >= 100 ? "var(--accent)" : "var(--p)"}">${avgRel}%</div></div>
+      </div>
+    </div>
+
+    ${sessions.length ? `
+      <div class="pc-grid-asym">
         <div class="card">
           <div class="row between" style="margin-bottom:8px">
             <div>
               <strong>${icon("chart", 15)} Rendimiento Relativo por Sesión (${chartDays}d)</strong>
-              <div class="muted" style="font-size:.78rem">${sessions.length} sesiones · Base <b>100%</b> = mediana reciente (inmune a 2 vs 3 series)</div>
+              <div class="muted" style="font-size:.78rem">${sessions.length} sesiones · Base <b>100%</b> = mediana reciente</div>
             </div>
           </div>
           ${barChart(relSeries, 100, { mode: "workout" })}
         </div>
-      ` : ""}
-    </div>
-
-    ${sessions.length ? `
-      <div class="pc-grid-2">
-        <div class="card">
-          <div class="row between" style="margin-bottom:10px">
-            <strong>${icon("home", 15)} Calendario de Entrenos (8 semanas)</strong>
-            <span class="muted" style="font-size:.75rem">Toca un día para ver detalle</span>
-          </div>
-          <div class="w-cal-grid">
-            ${["L", "M", "X", "J", "V", "S", "D"].map((d) => `<div class="w-cal-hdr">${d}</div>`).join("")}
-            ${calCells.join("")}
-          </div>
-          <div class="w-cal-legend">
-            ${catStats.slice(0, 7).map((c) => {
-              const ci = wCatInfo(c.category);
-              return `<span class="w-cal-leg-item"><i class="w-cal-dot" style="background:${ci.color}"></i>${esc(ci.label)} (${c.days}d)</span>`;
-            }).join("")}
-          </div>
-        </div>
 
         <div class="card">
           <div class="row between" style="margin-bottom:8px">
-            <strong>${icon("chart", 15)} Tabla Analítica por Grupo Muscular (${days}d)</strong>
+            <strong>${icon("chart", 15)} Grupos Musculares (${days}d)</strong>
             <span class="muted" style="font-size:.75rem">${catStats.length} grupos</span>
           </div>
           <div class="ana-table-wrap">
@@ -1850,6 +1821,27 @@ async function renderWorkouts() {
     ` : ""}
 
     <div class="pc-grid-2">
+      ${sessions.length ? `
+        <div>
+          <h2>${icon("home", 15)} Calendario de Entrenos (8 semanas)</h2>
+          <div class="card">
+            <div class="row between" style="margin-bottom:10px">
+              <span class="muted" style="font-size:.78rem">Toca cualquier día para ver sus series</span>
+            </div>
+            <div class="w-cal-grid">
+              ${["L", "M", "X", "J", "V", "S", "D"].map((d) => `<div class="w-cal-hdr">${d}</div>`).join("")}
+              ${calCells.join("")}
+            </div>
+            <div class="w-cal-legend">
+              ${catStats.slice(0, 8).map((c) => {
+                const ci = wCatInfo(c.category);
+                return `<span class="w-cal-leg-item"><i class="w-cal-dot" style="background:${ci.color}"></i>${esc(ci.label)} (${c.days}d)</span>`;
+              }).join("")}
+            </div>
+          </div>
+        </div>
+      ` : ""}
+
       ${exercises.length ? `
         <div>
           <h2>${icon("target", 15)} Progresión por Ejercicio</h2>
@@ -1883,7 +1875,9 @@ async function renderWorkouts() {
           </div>
         </div>
       ` : ""}
+    </div>
 
+    <div class="pc-grid-2">
       ${exTable.length ? `
         <div>
           <h2>${icon("chart", 15)} Ranking de Ejercicios (${days}d)</h2>
@@ -1909,22 +1903,24 @@ async function renderWorkouts() {
           </div>
         </div>
       ` : ""}
-    </div>
 
-    <h2>${icon("home", 15)} Sesiones Recientes (${sessions.length})</h2>
-    <div class="pc-grid-cards">
-      ${sessions.slice(0, 30).map((s) => {
-        const ci = wCatInfo(s.primary_category);
-        return `
-        <div class="item" onclick="showWorkoutDay('${s.date}')">
-          <div class="thumb accent" style="color:${ci.color}">${icon("dumbbell", 21)}</div>
-          <div class="grow">
-            <div class="title" style="text-transform:capitalize">${parseISO(s.date).toLocaleDateString("es-ES", { weekday: "short", day: "numeric", month: "short", year: "numeric" })}</div>
-            <div class="muted" style="font-size:.78rem">${s.exercises_count} ejercicios · ${s.sets} series · <b style="color:${ci.color}">${esc(ci.label)}</b></div>
-          </div>
-          <div class="kcal-tag" style="color:${(s.relative_index || 100) >= 100 ? "var(--accent)" : "var(--p)"}">${r0(s.relative_index || 100)}<small>% rel</small></div>
-        </div>`;
-      }).join("") || emptyBox("dumbbell", "Aún no has importado entrenamientos.<br>Pulsa <b>Subir CSV</b> para importar tu historial de FitNotes.")}
+      <div>
+        <h2>${icon("home", 15)} Sesiones Recientes (${sessions.length})</h2>
+        <div style="max-height:490px;overflow-y:auto;padding-right:2px">
+          ${sessions.slice(0, 30).map((s) => {
+            const ci = wCatInfo(s.primary_category);
+            return `
+            <div class="item" onclick="showWorkoutDay('${s.date}')">
+              <div class="thumb accent" style="color:${ci.color}">${icon("dumbbell", 21)}</div>
+              <div class="grow">
+                <div class="title" style="text-transform:capitalize">${parseISO(s.date).toLocaleDateString("es-ES", { weekday: "short", day: "numeric", month: "short", year: "numeric" })}</div>
+                <div class="muted" style="font-size:.78rem">${s.exercises_count} ejercicios · ${s.sets} series · <b style="color:${ci.color}">${esc(ci.label)}</b></div>
+              </div>
+              <div class="kcal-tag" style="color:${(s.relative_index || 100) >= 100 ? "var(--accent)" : "var(--p)"}">${r0(s.relative_index || 100)}<small>% rel</small></div>
+            </div>`;
+          }).join("") || emptyBox("dumbbell", "Aún no has importado entrenamientos.<br>Pulsa <b>Subir CSV</b> para importar tu historial de FitNotes.")}
+        </div>
+      </div>
     </div>
   `;
 
@@ -2076,107 +2072,111 @@ async function renderProgress() {
   const planBadge = planBal >= 0 ? `Déficit -${r0(planBal)} kcal/día` : `Superávit +${r0(Math.abs(planBal))} kcal/día`;
   const phases = h.goal_history || [];
 
-  $("#view").innerHTML = `<h1>Progreso & Déficit</h1>
-    <div class="pc-grid-2">
-      <div>
-        <div class="bio-card">
-          <div class="row between">
-            <strong>${icon("target", 16)} Balance Biométrico Diario</strong>
-            <span class="combo-badge" style="background:var(--accent);color:var(--accent-ink)">${planBadge}</span>
-          </div>
-          <div class="bio-grid">
-            <div class="bio-item"><div class="lbl">Gasto Diario (TDEE)</div><div class="val">${r0(tdee)} kcal</div></div>
-            <div class="bio-item"><div class="lbl">Objetivo Diario</div><div class="val" style="color:var(--accent)">${r0(g.kcal)} kcal</div></div>
-            <div class="bio-item"><div class="lbl">Peso / Masa Magra</div><div class="val">${weight} kg <small class="muted">/ ${lbm} kg</small></div></div>
-            <div class="bio-item"><div class="lbl">Proteína por kg LBM</div><div class="val" style="color:var(--p)">${(g.protein / (lbm || 1)).toFixed(2)} g/kg</div></div>
-          </div>
+  $("#view").innerHTML = `
+    <div class="pc-topbar">
+      <h1>Progreso & Déficit</h1>
+      <div class="row" style="gap:8px;flex-wrap:wrap">
+        <div class="seg" style="width:auto;flex-wrap:wrap">
+          ${[7, 30, 90].map((d) => `<button style="padding:7px 10px;font-size:.8rem" class="${!state.histSinceFirst && d === n ? "on" : ""}" onclick="state.histSinceFirst=false;state.histMode='days';state.histDays=${d};renderProgress()">${d}d</button>`).join("")}
+          <button style="padding:7px 10px;font-size:.8rem" class="${state.histSinceFirst ? "on" : ""}" onclick="state.histSinceFirst=true;state.histMode='days';renderProgress()">1ª comida</button>
+          <button style="padding:7px 10px;font-size:.8rem" onclick="state.histSinceFirst=false;state.histMode='weeks';state.histWeeks=12;renderProgress()">12 sem</button>
+          <button style="padding:7px 10px;font-size:.8rem" onclick="state.histSinceFirst=false;state.histMode='weeks';state.histWeeks=52;renderProgress()">52 sem</button>
         </div>
-
-        <div class="card" style="border-color:color-mix(in srgb, var(--accent) 35%, var(--line));background:color-mix(in srgb, var(--accent) 5%, var(--card))">
-          <div class="row between" style="gap:12px;flex-wrap:wrap">
-            <div>
-              <div class="row" style="gap:6px;margin-bottom:2px">
-                <span class="combo-badge" style="background:var(--accent);color:var(--accent-ink)">${icon("download", 12)} Descargas en PDF</span>
-                <span class="muted" style="font-size:.78rem">· ${esc(periodDesc)} (${h.start_date || ""} a ${h.end_date || ""})</span>
-              </div>
-              <strong style="font-size:1.02rem;display:block;margin:2px 0">Descargar Informes en PDF</strong>
-              <div class="muted" style="font-size:.82rem">Incluye comidas, macros, déficit y tus entrenamientos de FitNotes.</div>
-            </div>
-            <div class="row" style="gap:8px;flex-wrap:wrap">
-              <a class="btn primary" href="/api/export/pdf?${pdfQuery}" download style="padding:9px 13px;font-size:.85rem">
-                ${icon("download", 15)} PDF Resumen (${spanDays}d)
-              </a>
-              <a class="btn primary" href="/api/export/pdf?mode=meals&${pdfQuery}" download style="padding:9px 13px;font-size:.85rem">
-                ${icon("download", 15)} PDF Detallado (${spanDays}d)
-              </a>
-              <a class="btn" href="/report?${pdfQuery}" target="_blank" title="Ver en navegador" style="padding:9px 10px">
-                ${icon("eye", 15)}
-              </a>
-            </div>
-          </div>
+        <div class="row" style="gap:6px">
+          <input id="customHistDays" inputmode="numeric" placeholder="Días (ej. 45)" value="${!state.histSinceFirst && ![7, 30, 90].includes(n) ? n : ""}" style="width:110px;padding:7px 10px;font-size:.82rem">
+          <button type="button" class="btn small" id="applyCustomDays">${icon("check", 15)}</button>
         </div>
-
-        <div class="seg" style="margin-bottom:8px;flex-wrap:wrap">
-          ${[7, 30, 90].map((d) => `<button class="${!state.histSinceFirst && d === n ? "on" : ""}" onclick="state.histSinceFirst=false;state.histMode='days';state.histDays=${d};renderProgress()">${d} días</button>`).join("")}
-          <button class="${state.histSinceFirst ? "on" : ""}" onclick="state.histSinceFirst=true;state.histMode='days';renderProgress()">1ª comida</button>
-          <button onclick="state.histSinceFirst=false;state.histMode='weeks';state.histWeeks=12;renderProgress()">12 sem</button>
-          <button onclick="state.histSinceFirst=false;state.histMode='weeks';state.histWeeks=52;renderProgress()">52 sem</button>
-        </div>
-        <div class="row" style="gap:6px;margin-bottom:14px">
-          <input id="customHistDays" inputmode="numeric" placeholder="Nº días personalizado (ej. 45)" value="${!state.histSinceFirst && ![7, 30, 90].includes(n) ? n : ""}" style="flex:1;padding:7px 10px;font-size:.85rem">
-          <button type="button" class="btn small" id="applyCustomDays">${icon("check", 15)} Aplicar días</button>
-        </div>
-
-        <div class="card">
-          <div class="muted">Promedio diario · ${h.logged_days} día(s) con registros (${esc(periodDesc)})</div>
-          <div class="row between" style="margin:8px 0 12px"><div><span class="big">${r0(a.kcal)}</span> <span class="muted">kcal</span></div>
-            ${h.logged_days ? `<div class="chip" style="cursor:default;color:${diff > 0 ? "var(--danger)" : "var(--accent)"}">${diff > 0 ? "+" : ""}${r0(diff)} vs objetivo</div>` : ""}</div>
-          ${barChart(series, g.kcal)}
-        </div>
-      </div>
-
-      <div>
-        <div class="card"><div class="donut-row">${donutChart(a.protein, a.carbs, a.fat)}
-          <div class="legend">
-            <div><i style="background:var(--p)"></i>Proteína · <b>${r0(a.protein)} g</b> · ${share(a.protein * 4)}%</div>
-            <div><i style="background:var(--c)"></i>Hidratos · <b>${r0(a.carbs)} g</b> · ${share(a.carbs * 4)}%</div>
-            <div><i style="background:var(--f)"></i>Grasa · <b>${r0(a.fat)} g</b> · ${share(a.fat * 9)}%</div></div></div></div>
-
-        <h2 style="margin-top:8px">${icon("gauge", 15)} Evolución de Peso</h2>
-        <div class="card">
-          <div class="row between">
-            <div>${lastW ? `<span class="big">${lastW.kg}</span> <span class="muted">kg · ${lastW.date}</span>` : '<span class="muted">Sin pesos apuntados</span>'}</div>
-            <button class="btn small" onclick="go('weights')">${icon("gauge", 14)} Pestaña Peso</button>
-          </div>
-          <div style="margin:10px 0">${lineChart(wSel)}</div>
-          <div class="row"><input id="wk" inputmode="decimal" placeholder="Peso de hoy (kg)" value="${lastW?.date === isoDate(new Date()) ? lastW.kg : ""}">
-            <button class="btn primary" id="saveW">${icon("check", 18)}</button></div>
-        </div>
-
-        ${phases.length ? `
-        <h2>${icon("target", 15)} Fases de Objetivos, Macros y TDEE</h2>
-        <div class="card" style="padding:10px 14px;margin-bottom:14px">
-          <div class="muted" style="font-size:.78rem;margin-bottom:8px">Cada día y cada PDF antiguo conserva el objetivo que tenías en esa fecha.</div>
-          ${phases.map((ph, idx) => {
-            const bal = ph.tdee - ph.kcal;
-            const balStr = bal >= 0 ? `Déficit -${r0(bal)}` : `Superávit +${r0(Math.abs(bal))}`;
-            return `<div class="row between" style="padding:7px 0;${idx < phases.length - 1 ? "border-bottom:1px solid var(--line);" : ""}gap:8px;flex-wrap:wrap">
-              <div>
-                <strong style="font-size:.9rem">Desde ${esc(ph.effective_date)}</strong>
-                ${idx === 0 ? `<span class="combo-badge" style="margin-left:6px;background:var(--accent);color:var(--accent-ink)">Vigente</span>` : ""}
-                ${ph.note ? `<span class="muted" style="font-size:.8rem"> · ${esc(ph.note)}</span>` : ""}
-              </div>
-              <div style="font-size:.82rem;text-align:right">
-                <b>${r0(ph.kcal)} kcal</b> · ${r0(ph.protein)}P / ${r0(ph.carbs)}C / ${r0(ph.fat)}G · <span class="muted">TDEE ${r0(ph.tdee)} (${balStr})</span>
-              </div>
-            </div>`;
-          }).join("")}
-        </div>` : ""}
       </div>
     </div>
 
+    <div class="pc-grid-2">
+      <div class="bio-card">
+        <div class="row between">
+          <strong>${icon("target", 16)} Balance Biométrico Diario</strong>
+          <span class="combo-badge" style="background:var(--accent);color:var(--accent-ink)">${planBadge}</span>
+        </div>
+        <div class="bio-grid">
+          <div class="bio-item"><div class="lbl">Gasto Diario (TDEE)</div><div class="val">${r0(tdee)} kcal</div></div>
+          <div class="bio-item"><div class="lbl">Objetivo Diario</div><div class="val" style="color:var(--accent)">${r0(g.kcal)} kcal</div></div>
+          <div class="bio-item"><div class="lbl">Peso / Masa Magra</div><div class="val">${weight} kg <small class="muted">/ ${lbm} kg</small></div></div>
+          <div class="bio-item"><div class="lbl">Proteína por kg LBM</div><div class="val" style="color:var(--p)">${(g.protein / (lbm || 1)).toFixed(2)} g/kg</div></div>
+        </div>
+      </div>
+
+      <div class="card" style="border-color:color-mix(in srgb, var(--accent) 35%, var(--line));background:color-mix(in srgb, var(--accent) 5%, var(--card))">
+        <div class="row between" style="gap:12px;flex-wrap:wrap">
+          <div>
+            <div class="row" style="gap:6px;margin-bottom:2px">
+              <span class="combo-badge" style="background:var(--accent);color:var(--accent-ink)">${icon("download", 12)} Descargas en PDF</span>
+              <span class="muted" style="font-size:.78rem">· ${esc(periodDesc)} (${h.start_date || ""} a ${h.end_date || ""})</span>
+            </div>
+            <strong style="font-size:1.02rem;display:block;margin:2px 0">Descargar Informes en PDF</strong>
+            <div class="muted" style="font-size:.82rem">Incluye comidas, macros, déficit y entrenamientos de FitNotes.</div>
+          </div>
+          <div class="row" style="gap:8px;flex-wrap:wrap">
+            <a class="btn primary" href="/api/export/pdf?${pdfQuery}" download style="padding:9px 13px;font-size:.85rem">
+              ${icon("download", 15)} PDF Resumen (${spanDays}d)
+            </a>
+            <a class="btn primary" href="/api/export/pdf?mode=meals&${pdfQuery}" download style="padding:9px 13px;font-size:.85rem">
+              ${icon("download", 15)} PDF Detallado (${spanDays}d)
+            </a>
+            <a class="btn" href="/report?${pdfQuery}" target="_blank" title="Ver en navegador" style="padding:9px 10px">
+              ${icon("eye", 15)}
+            </a>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="pc-grid-2">
+      <div class="card">
+        <div class="muted">Promedio diario · ${h.logged_days} día(s) con registros (${esc(periodDesc)})</div>
+        <div class="row between" style="margin:8px 0 12px"><div><span class="big">${r0(a.kcal)}</span> <span class="muted">kcal</span></div>
+          ${h.logged_days ? `<div class="chip" style="cursor:default;color:${diff > 0 ? "var(--danger)" : "var(--accent)"}">${diff > 0 ? "+" : ""}${r0(diff)} vs objetivo</div>` : ""}</div>
+        ${barChart(series, g.kcal)}
+      </div>
+
+      <div class="card">
+        <div class="row between">
+          <div>${lastW ? `<span class="big">${lastW.kg}</span> <span class="muted">kg · ${lastW.date}</span>` : '<span class="muted">Sin pesos apuntados</span>'}</div>
+          <button class="btn small" onclick="go('weights')">${icon("gauge", 14)} Pestaña Peso</button>
+        </div>
+        <div style="margin:10px 0">${lineChart(wSel)}</div>
+        <div class="row"><input id="wk" inputmode="decimal" placeholder="Peso de hoy (kg)" value="${lastW?.date === isoDate(new Date()) ? lastW.kg : ""}">
+          <button class="btn primary" id="saveW">${icon("check", 18)}</button></div>
+      </div>
+    </div>
+
+    <div class="pc-grid-2">
+      <div class="card"><div class="donut-row">${donutChart(a.protein, a.carbs, a.fat)}
+        <div class="legend">
+          <div><i style="background:var(--p)"></i>Proteína · <b>${r0(a.protein)} g</b> · ${share(a.protein * 4)}%</div>
+          <div><i style="background:var(--c)"></i>Hidratos · <b>${r0(a.carbs)} g</b> · ${share(a.carbs * 4)}%</div>
+          <div><i style="background:var(--f)"></i>Grasa · <b>${r0(a.fat)} g</b> · ${share(a.fat * 9)}%</div></div></div></div>
+
+      ${phases.length ? `
+      <div class="card" style="padding:12px 14px">
+        <strong style="display:block;margin-bottom:4px">${icon("target", 14)} Fases de Objetivos, Macros y TDEE</strong>
+        <div class="muted" style="font-size:.76rem;margin-bottom:8px">Cada día y cada PDF antiguo conserva el objetivo que tenías en esa fecha.</div>
+        ${phases.map((ph, idx) => {
+          const bal = ph.tdee - ph.kcal;
+          const balStr = bal >= 0 ? `Déficit -${r0(bal)}` : `Superávit +${r0(Math.abs(bal))}`;
+          return `<div class="row between" style="padding:7px 0;${idx < phases.length - 1 ? "border-bottom:1px solid var(--line);" : ""}gap:8px;flex-wrap:wrap">
+            <div>
+              <strong style="font-size:.88rem">Desde ${esc(ph.effective_date)}</strong>
+              ${idx === 0 ? `<span class="combo-badge" style="margin-left:6px;background:var(--accent);color:var(--accent-ink)">Vigente</span>` : ""}
+              ${ph.note ? `<span class="muted" style="font-size:.78rem"> · ${esc(ph.note)}</span>` : ""}
+            </div>
+            <div style="font-size:.8rem;text-align:right">
+              <b>${r0(ph.kcal)} kcal</b> · ${r0(ph.protein)}P / ${r0(ph.carbs)}C / ${r0(ph.fat)}G · <span class="muted">TDEE ${r0(ph.tdee)} (${balStr})</span>
+            </div>
+          </div>`;
+        }).join("")}
+      </div>` : "<div></div>"}
+    </div>
+
     <h2>${icon("home", 15)} Por días</h2>
-    <div class="pc-grid-cards">
+    <div class="pc-grid-3">
       ${h.days.map((d) => {
         const dg = d.goal_kcal || g.kcal;
         return `<div class="item" onclick="state.date='${d.date}';go('today')"><div class="grow">

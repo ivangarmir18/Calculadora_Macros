@@ -66,10 +66,18 @@ body.locked #tabs { display: none; }
   .pc-layout-btn { display: flex !important; margin-top: auto; border: 1px solid var(--line); }
   .pc-layout-btn.on { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); background: color-mix(in srgb, var(--accent) 10%, transparent); }
   body.pc-mode main { max-width: 1400px; padding: 26px 34px 60px; }
-  body.pc-mode .pc-grid-2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 18px; align-items: start; }
-  body.pc-mode .pc-grid-asym { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr); gap: 18px; align-items: start; }
+  body.pc-mode .pc-grid-2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+  body.pc-mode .pc-grid-asym { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr); gap: 16px; align-items: start; }
   body.pc-mode .pc-grid-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-  body.pc-mode .pc-grid-cards > * { margin-bottom: 0 !important; }
+  body.pc-mode .pc-grid-3 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  body.pc-mode .pc-grid-cards > *, body.pc-mode .pc-grid-3 > * { margin-bottom: 0 !important; }
+  body.pc-mode .pc-sticky { position: sticky; top: 20px; }
+  body.pc-mode .pc-topbar { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; margin-bottom: 14px; }
+  body.pc-mode .pc-topbar h1 { margin: 0; }
+  body.pc-mode .bio-grid.pc-kpi-row { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@media (min-width: 1220px) {
+  body.pc-mode .pc-grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 
 /* ===== Calendario de Entrenos y Tablas Analíticas ===== */

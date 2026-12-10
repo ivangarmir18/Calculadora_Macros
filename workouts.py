@@ -48,6 +48,26 @@ def is_multipower_exercise(name: str) -> bool:
     return "multipower" in n or "smith" in n
 
 
+CARDIO_KEYWORDS = (
+    "bici", "bicicleta", "spinning", "cinta", "correr", "eliptic",
+    "cardio", "treadmill", "cycling", "running", "caminar", "ergom",
+    "comba", "step",
+)
+
+
+def is_cardio_exercise(name: str) -> bool:
+    """Detecta ejercicios de cardio (bici estática, cinta, elíptica, etc.)."""
+    n = _norm(name)
+    return any(k in n for k in CARDIO_KEYWORDS)
+
+
+def normalize_category(exercise: str, category: str) -> str:
+    """Fuerza categoría 'Cardio' para bici estática, cinta y similares."""
+    if is_cardio_exercise(exercise):
+        return "Cardio"
+    return (category or "").strip()
+
+
 MULTIPOWER_BAR_KG = 11.6
 
 
@@ -112,7 +132,7 @@ def parse_fitnotes_csv(raw_bytes: bytes) -> list[dict]:
         except ValueError:
             continue
 
-        category = fix_text(clean_row.get("Category") or "")
+        category = normalize_category(exercise, fix_text(clean_row.get("Category") or ""))
         weight = _to_float(clean_row.get("Weight"), 0.0)
         weight_unit = (clean_row.get("Weight Unit") or "kg").strip() or "kg"
         reps = _to_int(clean_row.get("Reps"), 0)
@@ -329,7 +349,7 @@ def summarize_day_workouts(rows_list: list[dict], conn=None, day: str | None = N
         if ex not in groups:
             groups[ex] = {
                 "exercise": ex,
-                "category": r.get("category") or "",
+                "category": normalize_category(ex, r.get("category") or ""),
                 "is_assisted": m["is_assisted"],
                 "is_multipower": m["is_multipower"],
                 "bodyweight": m["bodyweight"],
@@ -424,7 +444,7 @@ def get_workouts_by_day_summary(conn, start_date: str, end_date: str) -> dict[st
                 g["w_sets"] += 1
             if m["est_1rm"] > g["best_1rm"]:
                 g["best_1rm"] = m["est_1rm"]
-            g["cat"] = r.get("category") or g["cat"]
+            g["cat"] = normalize_category(r["exercise"], r.get("category") or "") or g["cat"]
             g["sets"].append(m)
             if g["best"] is None or (m["est_1rm"], m["volume"]) > (g["best"]["est_1rm"], g["best"]["volume"]):
                 g["best"] = m
@@ -490,7 +510,7 @@ def get_workouts_stats(conn, days: int = 90, exercise: str = "", ref_date: str |
         ex_last_date[ex] = d
         st = ex_day_stats[ex][d]
         st["sets"] += 1
-        st["cat"] = r.get("category") or st["cat"]
+        st["cat"] = normalize_category(ex, r.get("category") or "") or st["cat"]
         if m["volume"] > 0:
             st["vol"] += m["volume"]
             st["w_sets"] += 1
@@ -520,7 +540,7 @@ def get_workouts_stats(conn, days: int = 90, exercise: str = "", ref_date: str |
             entry["volume"] += m["volume"]
             entry["sets"] += 1
             entry["exercises"].add(r["exercise"])
-            cat = (r.get("category") or "Otros").strip() or "Otros"
+            cat = normalize_category(r["exercise"], r.get("category") or "") or "Otros"
             entry["categories"].add(cat)
             entry["cat_sets"][cat] += 1
 

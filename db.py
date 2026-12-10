@@ -396,6 +396,16 @@ def init_db():
                 conn.execute("INSERT OR IGNORE INTO settings(key, value) VALUES (?, ?)", (k, v))
             conn.execute("UPDATE settings SET value='3000' WHERE key='profile_tdee' AND value='3350'")
 
+            # Normalizar ejercicios de cardio (bici estática, cinta, etc.) a categoría 'Cardio'
+            try:
+                w_rows = conn.execute("SELECT id, exercise, category FROM workouts WHERE category != 'Cardio'").fetchall()
+                import workouts as _wk
+                to_fix = [(r["id"],) for r in w_rows if _wk.is_cardio_exercise(r["exercise"])]
+                if to_fix:
+                    conn.executemany("UPDATE workouts SET category='Cardio' WHERE id=?", to_fix)
+            except Exception:
+                pass
+
             # Si goal_history está vacío, inicializarlo con los objetivos actuales desde 2026-01-01
             if conn.execute("SELECT COUNT(*) FROM goal_history").fetchone()[0] == 0:
                 s_map = {r[0]: r[1] for r in conn.execute("SELECT key, value FROM settings").fetchall()}

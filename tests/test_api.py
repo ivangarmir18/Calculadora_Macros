@@ -609,6 +609,23 @@ class ApiTest(unittest.TestCase):
         self.assertTrue(len(stats["exercise_table"]) >= 1)
         self.assertTrue(stats["exercise_table"][0]["is_multipower"])
 
+    def test_cardio_category_normalization(self):
+        csv_body = (
+            "Date,Exercise,Category,Weight,Weight Unit,Reps,Distance,Distance Unit,Time\n"
+            "2026-12-09,Bici Estática,Legs,0,kg,0,10,km,00:25:00\n"
+            "2026-12-09,Cinta De Correr,Legs,0,kg,0,3,km,00:20:00\n"
+        ).encode("utf-8")
+        r = self.c.post(
+            "/api/workouts/import",
+            data={"file": (io.BytesIO(csv_body), "FitNotes_Export.csv")},
+            headers={"X-App-UI": "1"},
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(r.status_code, 200)
+        d9 = self.c.get("/api/workouts?date=2026-12-09").get_json()
+        for ex in d9["exercises"]:
+            self.assertEqual(ex["category"], "Cardio")
+
 
 if __name__ == "__main__":
     unittest.main()
