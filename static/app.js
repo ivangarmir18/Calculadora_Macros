@@ -168,13 +168,13 @@ async function renderToday() {
   const meals = MEALS.filter((m) => byMeal[m]).map((m) => {
     const list = byMeal[m], sum = list.reduce((a, e) => a + e.kcal, 0);
     const canPreset = list.filter((e) => e.kind === "food" && e.food_id).length > 0;
-    return `<div class="meal-head"><h2>${icon(MEAL_ICON[m], 16)} ${m} · ${r0(sum)} kcal</h2>
+    return `<div class="meal-section"><div class="meal-head"><h2>${icon(MEAL_ICON[m], 16)} ${m} · ${r0(sum)} kcal</h2>
       ${canPreset ? `<button class="icon-btn ghost" title="Guardar como preset" onclick="saveMealAsPreset('${m}')">${icon("bookmark", 18)}</button>` : ""}</div>` +
       list.map((e) => `<div class="item" onclick="editEntry(${e.id})">
         <div class="thumb ${e.kind === "quick" ? "accent" : ""}">${icon(e.kind === "quick" ? "flame" : "utensils", 21)}</div>
         <div class="grow"><div class="title">${esc(e.name)}${e.grams ? ` <span class="muted">${r0(e.grams)} g</span>` : ""}</div>
           ${e.protein || e.carbs || e.fat ? macroLine(e) : '<span class="macros">solo calorías</span>'}</div>
-        <div class="kcal-tag">${r0(e.kcal)}<small>kcal</small></div></div>`).join("");
+        <div class="kcal-tag">${r0(e.kcal)}<small>kcal</small></div></div>`).join("") + `</div>`;
   }).join("");
 
   const workoutBlock = (wData.exercises && wData.exercises.length) ? `
@@ -182,6 +182,7 @@ async function renderToday() {
       <h2>${icon("dumbbell", 16)} Entreno · ${wData.summary.total_exercises} ej. · ${wData.summary.total_sets} series${wData.summary.relative_index ? ` · ${wData.summary.relative_index}% rend.` : ""}</h2>
       <button class="btn small ghost" onclick="go('workouts')">${icon("chart", 14)} Analizar</button>
     </div>
+    <div class="pc-grid-cards">
     ${wData.exercises.map((ex) => {
       const bs = ex.best_set;
       let bestTxt = "";
@@ -227,7 +228,8 @@ async function renderToday() {
           }).join("")}
         </div>
       </div>`;
-    }).join("")}` : "";
+    }).join("")}
+    </div>` : "";
 
   $("#view").innerHTML = `
     <div class="datebar">
@@ -237,49 +239,45 @@ async function renderToday() {
       <a class="icon-btn" href="/api/export/pdf?mode=meals&days=1&date=${state.date}" download="informe_dia_${state.date}.pdf" title="Descargar PDF del día (${state.date})" aria-label="Descargar PDF del día">${icon("download", 20)}</a>
       <button class="icon-btn" onclick="changeDay(1)" aria-label="Día siguiente">${icon("right", 22)}</button>
     </div>
-    <div class="pc-grid-asym">
-      <div class="pc-sticky">
-        <div class="card">
-          <div class="summary">
-            <div class="ring-wrap">${ringChart(t.kcal, g.kcal)}
-              <div class="center"><div class="big">${r0(t.kcal)}</div><div class="muted">kcal</div></div></div>
-            <div class="stats">
-              <div class="stat">
-                <div class="lbl">${
-                  remaining >= 0
-                    ? "Te quedan"
-                    : t.kcal <= g.kcal * 1.10
-                    ? "En rango (±10%)"
-                    : "Te has pasado"
-                }</div>
-                <div class="val" style="color:${
-                  remaining >= 0
-                    ? "var(--accent)"
-                    : t.kcal <= g.kcal * 1.10
-                    ? "var(--accent)"
-                    : "var(--danger)"
-                }">${remaining < 0 && t.kcal <= g.kcal * 1.10 ? "+" : ""}${r0(Math.abs(remaining))} kcal</div>
-              </div>
-              <div class="stat"><div class="lbl">Déficit vs TDEE (${r0(toNum(d.tdee || 3000))})</div>
-                <div class="val" style="color:var(--accent)">${(toNum(d.tdee || 3000) - t.kcal) >= 0 ? `-${r0(toNum(d.tdee || 3000) - t.kcal)}` : `+${r0(t.kcal - toNum(d.tdee || 3000))}`} kcal</div></div>
-              <div class="stat"><div class="lbl">Objetivo</div><div class="val">${r0(g.kcal)} kcal</div></div>
+    <div class="pc-today-top">
+      <div class="card">
+        <div class="summary">
+          <div class="ring-wrap">${ringChart(t.kcal, g.kcal)}
+            <div class="center"><div class="big">${r0(t.kcal)}</div><div class="muted">kcal</div></div></div>
+          <div class="stats">
+            <div class="stat">
+              <div class="lbl">${
+                remaining >= 0
+                  ? "Te quedan"
+                  : t.kcal <= g.kcal * 1.10
+                  ? "En rango (±10%)"
+                  : "Te has pasado"
+              }</div>
+              <div class="val" style="color:${
+                remaining >= 0
+                  ? "var(--accent)"
+                  : t.kcal <= g.kcal * 1.10
+                  ? "var(--accent)"
+                  : "var(--danger)"
+              }">${remaining < 0 && t.kcal <= g.kcal * 1.10 ? "+" : ""}${r0(Math.abs(remaining))} kcal</div>
             </div>
+            <div class="stat"><div class="lbl">Déficit vs TDEE (${r0(toNum(d.tdee || 3000))})</div>
+              <div class="val" style="color:var(--accent)">${(toNum(d.tdee || 3000) - t.kcal) >= 0 ? `-${r0(toNum(d.tdee || 3000) - t.kcal)}` : `+${r0(t.kcal - toNum(d.tdee || 3000))}`} kcal</div></div>
+            <div class="stat"><div class="lbl">Objetivo</div><div class="val">${r0(g.kcal)} kcal</div></div>
           </div>
-          <div class="macro-grid">${macro("protein", "Proteína", "beef", "mp", "var(--p)")}${macro("carbs", "Hidratos", "wheat", "mc", "var(--c)")}${macro("fat", "Grasa", "droplet", "mf", "var(--f)")}</div>
         </div>
-        <div class="tiles">
-          <button class="tile primary" onclick="addFood()"><span class="ic">${icon("plus", 22)}</span>Alimento</button>
-          <button class="tile" onclick="addPreset()"><span class="ic">${icon("zap", 20)}</span>Preset</button>
-          <button class="tile" onclick="addQuick()"><span class="ic">${icon("flame", 20)}</span>Solo kcal</button>
-          <button class="tile ai" onclick="openAiSheet()"><span class="ic">${icon("sparkles", 20)}</span>IA / Voz</button>
-          <button class="tile" onclick="repeatDay()"><span class="ic">${icon("repeat", 20)}</span>Repetir</button>
-        </div>
+        <div class="macro-grid">${macro("protein", "Proteína", "beef", "mp", "var(--p)")}${macro("carbs", "Hidratos", "wheat", "mc", "var(--c)")}${macro("fat", "Grasa", "droplet", "mf", "var(--f)")}</div>
       </div>
-      <div>
-        ${meals || emptyBox("utensils", "Nada apuntado este día.<br>Pulsa <b>Alimento</b> para empezar.")}
-        ${workoutBlock}
+      <div class="tiles">
+        <button class="tile primary" onclick="addFood()"><span class="ic">${icon("plus", 22)}</span>Alimento</button>
+        <button class="tile" onclick="addPreset()"><span class="ic">${icon("zap", 20)}</span>Preset</button>
+        <button class="tile" onclick="addQuick()"><span class="ic">${icon("flame", 20)}</span>Solo kcal</button>
+        <button class="tile ai" onclick="openAiSheet()"><span class="ic">${icon("sparkles", 20)}</span>IA / Voz</button>
+        <button class="tile" onclick="repeatDay()"><span class="ic">${icon("repeat", 20)}</span>Repetir</button>
       </div>
-    </div>`;
+    </div>
+    ${meals ? `<div class="pc-grid-2">${meals}</div>` : emptyBox("utensils", "Nada apuntado este día.<br>Pulsa <b>Alimento</b> para empezar.")}
+    ${workoutBlock}`;
 }
 function changeDay(n) { state.date = shiftDay(state.date, n); renderToday(); }
 function pickDate() {
