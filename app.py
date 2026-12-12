@@ -136,7 +136,7 @@ def copy_entry_row(conn, e, day, meal=None):
          e["kcal"], e["protein"], e["carbs"], e["fat"], e["food_id"]))
 
 
-# ------------------------------------------------------------------ acceso (PIN opcional)
+# ------------------------------------------------------------------ acceso (Contraseña / PIN opcional)
 def hash_pin(pin, salt=None):
     salt = salt or secrets.token_bytes(16)
     h = hashlib.pbkdf2_hmac("sha256", pin.encode(), salt, 120_000)
@@ -149,6 +149,37 @@ def check_pin(stored, pin):
         return hmac.compare_digest(hash_pin(pin, bytes.fromhex(salt_hex)), stored)
     except ValueError:
         return False
+
+
+def get_env_password() -> str:
+    """Obtiene la contraseña/PIN persistente desde APP_PASSWORD o APP_PIN (Render / .env)."""
+    pw = (os.environ.get("APP_PASSWORD") or os.environ.get("APP_PIN") or "").strip()
+    if pw:
+        return pw
+    dotenv = github_sync._read_dotenv()
+    return (dotenv.get("APP_PASSWORD") or dotenv.get("APP_PIN") or "").strip()
+
+
+def is_password_set(conn) -> bool:
+    return bool(get_env_password() or get_setting(conn, "pin_hash"))
+
+
+def get_session_token(conn) -> str:
+    """Token de sesión persistente (determinista si viene de APP_PASSWORD para sobrevivir reinicios de Render)."""
+    env_pw = get_env_password()
+    if env_pw:
+        return hmac.new(env_pw.encode("utf-8"), b"macros-session-v1", hashlib.sha256).hexdigest()
+    return get_setting(conn, "auth_token")
+
+
+def verify_app_password(conn, candidate: str) -> bool:
+    env_pw = get_env_password()
+    if env_pw:
+        return hmac.compare_digest(candidate, env_pw)
+    stored = get_setting(conn, "pin_hash")
+    if stored:
+        return check_pin(stored, candidate)
+    return True
 
 
 def get_upload_token(conn):
@@ -187,9 +218,9 @@ def has_valid_api_token(conn):
 def is_authed(conn):
     if has_valid_api_token(conn):
         return True
-    if not get_setting(conn, "pin_hash"):
+    if not is_password_set(conn):
         return True
-    tok = get_setting(conn, "auth_token")
+    tok = get_session_token(conn)
     return bool(tok) and hmac.compare_digest(request.cookies.get("auth", ""), tok)
 
 
@@ -219,37 +250,47 @@ def guard():
 @app.get("/api/auth/status")
 def auth_status():
     with get_conn() as conn:
-        return jsonify(pin_set=bool(get_setting(conn, "pin_hash")), authed=is_authed(conn))
+        env_pw = get_env_password()
+        src = "env" if env_pw else ("db" if get_setting(conn, "pin_hash") else "none")
+        return jsonify(pin_set=is_password_set(conn), authed=is_authed(conn), source=src)
 
 
 @app.post("/api/auth/login")
 def auth_login():
     pin = str((request.get_json(force=True) or {}).get("pin", ""))
     with get_conn() as conn:
-        stored = get_setting(conn, "pin_hash")
-        if stored and not check_pin(stored, pin):
+        if is_password_set(conn) and not verify_app_password(conn, pin):
             time.sleep(1)  # frena la fuerza bruta
-            abort(401, "PIN incorrecto")
+            abort(401, "Contraseña o PIN incorrecto")
         resp = make_response(jsonify(ok=True))
-        return set_auth_cookie(resp, get_setting(conn, "auth_token")) if stored else resp
+        return set_auth_cookie(resp, get_session_token(conn)) if is_password_set(conn) else resp
+
+
+@app.post("/api/auth/logout")
+def auth_logout():
+    resp = make_response(jsonify(ok=True))
+    resp.delete_cookie("auth")
+    return resp
 
 
 @app.post("/api/auth/pin")
 def auth_set_pin():
-    """Pone, cambia o quita (pin vacío) el PIN. Si ya hay uno hay que dar el actual."""
+    """Pone, cambia o quita (pin vacío) la contraseña/PIN. Si ya hay uno hay que dar el actual."""
     d = request.get_json(force=True) or {}
     new = str(d.get("pin", "")).strip()
+    if get_env_password():
+        abort(400, "La contraseña está fijada por la variable APP_PASSWORD en Render / .env")
     with get_conn() as conn:
         stored = get_setting(conn, "pin_hash")
         if stored and not check_pin(stored, str(d.get("current", ""))):
             time.sleep(1)
-            abort(401, "PIN actual incorrecto")
+            abort(401, "Contraseña actual incorrecta")
         if not new:
             set_setting(conn, "pin_hash", "")
             set_setting(conn, "auth_token", "")
             return jsonify(ok=True, pin_set=False)
         if len(new) < 4:
-            abort(400, "El PIN debe tener al menos 4 caracteres")
+            abort(400, "La contraseña debe tener al menos 4 caracteres")
         token = secrets.token_urlsafe(32)
         set_setting(conn, "pin_hash", hash_pin(new))
         set_setting(conn, "auth_token", token)

@@ -626,6 +626,38 @@ class ApiTest(unittest.TestCase):
         for ex in d9["exercises"]:
             self.assertEqual(ex["category"], "Cardio")
 
+    def test_app_password_env_and_session(self):
+        import os
+        old = os.environ.get("APP_PASSWORD")
+        os.environ["APP_PASSWORD"] = "MiClaveSegura2026"
+        try:
+            # Sin cookie debe devolver 401 en endpoints protegidos
+            st = self.c.get("/api/auth/status").get_json()
+            self.assertTrue(st["pin_set"])
+            self.assertFalse(st["authed"])
+            self.assertEqual(st["source"], "env")
+            self.assertEqual(self.c.get("/api/settings").status_code, 401)
+
+            # Contraseña incorrecta -> 401
+            bad = self.c.post("/api/auth/login", json={"pin": "wrong"})
+            self.assertEqual(bad.status_code, 401)
+
+            # Contraseña correcta -> 200 y mantiene sesión con cookie
+            ok = self.c.post("/api/auth/login", json={"pin": "MiClaveSegura2026"})
+            self.assertEqual(ok.status_code, 200)
+            st2 = self.c.get("/api/auth/status").get_json()
+            self.assertTrue(st2["authed"])
+            self.assertEqual(self.c.get("/api/settings").status_code, 200)
+
+            # Cerrar sesión limpia la cookie
+            self.c.post("/api/auth/logout")
+            self.assertEqual(self.c.get("/api/settings").status_code, 401)
+        finally:
+            if old is None:
+                os.environ.pop("APP_PASSWORD", None)
+            else:
+                os.environ["APP_PASSWORD"] = old
+
 
 if __name__ == "__main__":
     unittest.main()

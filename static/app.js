@@ -2433,12 +2433,34 @@ async function renderSettings() {
       : `<div class="note">${icon("info", 18)}<div>No he detectado una red local. Conecta el PC a una wifi/cable.</div></div>`}
       ${isLocalhost ? "" : `<p class="muted">Estás conectado desde ${esc(location.host)}.</p>`}</div>
 
-    <h2>${icon("lock", 15)} Seguridad</h2>
-    <div class="card"><p class="muted" style="margin-top:0">${auth.pin_set ? "PIN activo: cada dispositivo lo pedirá una vez." : "Sin PIN. Recomendado si usas la app desde el móvil o fuera de casa."}</p>
-      ${auth.pin_set ? `<label>PIN actual</label><input id="pin_cur" type="password" inputmode="numeric" autocomplete="off">` : ""}
-      <label>${auth.pin_set ? "Nuevo PIN" : "PIN (mínimo 4)"}</label><input id="pin_new" type="password" inputmode="numeric" autocomplete="new-password">
-      <div class="grid2" style="margin-top:12px"><button class="btn primary" id="pinSave">${icon("lock", 17)} ${auth.pin_set ? "Cambiar" : "Activar"}</button>
-      ${auth.pin_set ? `<button class="btn danger" id="pinOff">Quitar PIN</button>` : ""}</div></div>
+    <h2>${icon("lock", 15)} Seguridad y Contraseña</h2>
+    <div class="card">
+      <div class="row between" style="margin-bottom:8px">
+        <span class="muted">Protección de acceso</span>
+        <span class="badge-status ${auth.pin_set ? "active" : "inactive"}">
+          ${auth.source === "env" ? "● Activa (variable APP_PASSWORD)" : auth.pin_set ? "● Activa (guardada en app)" : "○ Sin contraseña"}
+        </span>
+      </div>
+      ${auth.source === "env" ? `
+        <p class="muted" style="margin-top:0">La app está protegida por la variable <code>APP_PASSWORD</code> configurada en el servidor (Render / <code>.env</code>). Tu sesión se mantiene iniciada durante 1 año en este dispositivo aunque Render se reinicie.</p>
+        <button class="btn danger block" id="btnLogout" style="margin-top:10px">${icon("logout", 17)} Cerrar sesión en este dispositivo</button>
+      ` : `
+        <p class="muted" style="margin-top:0">${auth.pin_set ? "Contraseña activa: cada dispositivo la pedirá una sola vez y mantendrá la sesión abierta." : "Sin contraseña. Activa una aquí (o pon <code>APP_PASSWORD</code> en Render para que nunca se borre al reiniciar)."}</p>
+        ${auth.pin_set ? `<label>Contraseña / PIN actual</label><input id="pin_cur" type="password" autocomplete="current-password">` : ""}
+        <label>${auth.pin_set ? "Nueva contraseña o PIN" : "Contraseña o PIN (mínimo 4 caracteres)"}</label><input id="pin_new" type="password" autocomplete="new-password">
+        <div class="grid2" style="margin-top:12px">
+          <button class="btn primary" id="pinSave">${icon("lock", 17)} ${auth.pin_set ? "Cambiar" : "Activar"}</button>
+          ${auth.pin_set ? `<button class="btn danger" id="pinOff">Quitar contraseña</button>` : `<button class="btn" id="btnLogout" style="display:none"></button>`}
+        </div>
+        ${auth.pin_set ? `<button class="btn block" id="btnLogout" style="margin-top:8px">${icon("logout", 17)} Cerrar sesión en este dispositivo</button>` : ""}
+      `}
+      <div class="note" style="margin-top:12px">
+        ${icon("info", 18)}
+        <div>
+          <b>Recomendado en Render:</b> ve a Render → <i>Environment</i> y añade la variable <code>APP_PASSWORD</code> con tu contraseña. Así nunca se perderá al reiniciarse el servidor y no tendrás que volver a iniciar sesión.
+        </div>
+      </div>
+    </div>
 
     <h2>${icon("download", 15)} Copia de seguridad & Exportar</h2>
     <div class="card"><p class="muted" style="margin-top:0">Exporta tu informe nutricional en PDF, descarga tus copias en JSON o historial en CSV para Excel.</p>
@@ -2569,11 +2591,16 @@ async function renderSettings() {
       toast("Objetivos actualizados", true); renderSettings();
     };
   };
-  $("#pinSave").onclick = async () => {
+  $("#pinSave")?.addEventListener("click", async () => {
     const r = await api("POST", "/api/auth/pin", { pin: $("#pin_new").value, current: $("#pin_cur")?.value || "" });
-    toast(r.pin_set ? "PIN activado" : "PIN quitado", true); renderSettings();
-  };
-  $("#pinOff")?.addEventListener("click", async () => { await api("POST", "/api/auth/pin", { pin: "", current: $("#pin_cur").value }); toast("PIN quitado", true); renderSettings(); });
+    toast(r.pin_set ? "Contraseña activada" : "Contraseña quitada", true); renderSettings();
+  });
+  $("#pinOff")?.addEventListener("click", async () => { await api("POST", "/api/auth/pin", { pin: "", current: $("#pin_cur").value }); toast("Contraseña quitada", true); renderSettings(); });
+  $("#btnLogout")?.addEventListener("click", async () => {
+    await api("POST", "/api/auth/logout");
+    toast("Sesión cerrada");
+    renderLogin();
+  });
   $("#restore").onclick = () => $("#restoreFile").click();
   $("#restoreFile").onchange = async (e) => {
     const file = e.target.files[0]; if (!file) return;
@@ -2586,10 +2613,21 @@ async function renderSettings() {
 // ======================================================================== LOGIN
 function renderLogin() {
   document.body.classList.add("locked");
-  $("#view").innerHTML = `<div class="login"><div class="logo">${icon("lock", 44)}</div><h1>Macros</h1><p class="muted">Introduce tu PIN</p>
-    <input id="lp" type="password" inputmode="numeric" autocomplete="current-password" style="text-align:center;font-size:1.4rem;letter-spacing:.3em;margin:14px 0" autofocus>
-    <button class="btn primary block" id="lg">Entrar</button></div>`;
-  const go_ = async () => { try { await api("POST", "/api/auth/login", { pin: $("#lp").value }); buildNav(); render(); } catch { $("#lp").value = ""; $("#lp").focus(); } };
+  $("#view").innerHTML = `<div class="login"><div class="logo">${icon("lock", 44)}</div><h1>Macros</h1><p class="muted">Introduce tu contraseña o PIN</p>
+    <input id="lp" type="password" autocomplete="current-password" placeholder="Contraseña" style="text-align:center;font-size:1.15rem;margin:14px 0" autofocus>
+    <button class="btn primary block" id="lg">Entrar y recordar sesión</button></div>`;
+  const go_ = async () => {
+    try {
+      await api("POST", "/api/auth/login", { pin: $("#lp").value });
+      applyLayoutMode();
+      buildNav();
+      checkCloudSync();
+      render();
+    } catch {
+      $("#lp").value = "";
+      $("#lp").focus();
+    }
+  };
   $("#lg").onclick = go_; $("#lp").addEventListener("keydown", (e) => { if (e.key === "Enter") go_(); }); $("#lp").focus();
 }
 
@@ -2645,8 +2683,8 @@ function updateCloudStatusBadge(isConfigured, lastError) {
 
   applyLayoutMode();
   buildNav();
-  checkCloudSync();
   if ("serviceWorker" in navigator && window.isSecureContext) navigator.serviceWorker.register("/sw.js").catch(() => {});
   try { const a = await api("GET", "/api/auth/status"); if (a.pin_set && !a.authed) return renderLogin(); } catch { return; }
+  checkCloudSync();
   render();
 })();
