@@ -1948,54 +1948,76 @@ async function renderProgress() {
     const diff = a.kcal - g.kcal;
     const kc = a.protein * 4 + a.carbs * 4 + a.fat * 9;
     const share = (v) => kc ? Math.round(v / kc * 100) : 0;
-    const series = ws.weeks.map((w) => ({ date: w.end_date, kcal: w.kcal }));
+    const activeWeeksList = ws.weeks.filter((w) => w.logged_days > 0 || w.avg_weight !== null);
+    const chartWeeks = activeWeeksList.length >= 2 ? activeWeeksList : ws.weeks;
+    const series = chartWeeks.map((w) => ({ date: w.end_date, kcal: w.kcal, goal: g.kcal }));
+    const wSel = weights.filter((w) => w.date >= ws.start_date);
 
-    $("#view").innerHTML = `<h1>Progreso & Informes Semanales</h1>
-      <div class="bio-card">
-        <div class="row between">
-          <strong>${icon("target", 16)} Balance de Largo Plazo (${wCount} semanas)</strong>
-          <span class="combo-badge" style="background:var(--accent);color:var(--accent-ink)">Déficit Acum: -${r0(ws.total_deficit)} kcal</span>
-        </div>
-        <div class="bio-grid">
-          <div class="bio-item"><div class="lbl">Semanas Activas</div><div class="val">${ws.active_weeks}/${wCount} <small class="muted">(${ws.total_logged_days}d)</small></div></div>
-          <div class="bio-item"><div class="lbl">Grasa Teórica Oxidada</div><div class="val" style="color:var(--accent)">-${ws.est_fat_loss_kg} kg</div></div>
-          <div class="bio-item"><div class="lbl">Evolución de Peso</div><div class="val">${ws.start_weight && ws.end_weight ? `${ws.start_weight} → ${ws.end_weight} kg` : `${weight} kg`}</div></div>
-          <div class="bio-item"><div class="lbl">Cambio de Peso</div><div class="val" style="color:${(ws.weight_change || 0) <= 0 ? "var(--accent)" : "var(--danger)"}">${ws.weight_change !== null ? `${ws.weight_change > 0 ? "+" : ""}${ws.weight_change} kg` : "—"}</div></div>
+    $("#view").innerHTML = `
+      <div class="pc-topbar">
+        <h1>Progreso & Informes Semanales</h1>
+        <div class="row" style="gap:8px;flex-wrap:wrap">
+          <div class="seg" style="width:auto;flex-wrap:wrap">
+            ${[7, 30, 90].map((d) => `<button style="padding:7px 10px;font-size:.8rem" onclick="state.histSinceFirst=false;state.histMode='days';state.histDays=${d};renderProgress()">${d}d</button>`).join("")}
+            <button style="padding:7px 10px;font-size:.8rem" onclick="state.histSinceFirst=true;state.histMode='days';renderProgress()">1ª comida</button>
+            <button style="padding:7px 10px;font-size:.8rem" class="${wCount === 12 ? "on" : ""}" onclick="state.histSinceFirst=false;state.histMode='weeks';state.histWeeks=12;renderProgress()">12 sem</button>
+            <button style="padding:7px 10px;font-size:.8rem" class="${wCount === 52 ? "on" : ""}" onclick="state.histSinceFirst=false;state.histMode='weeks';state.histWeeks=52;renderProgress()">52 sem</button>
+          </div>
+          <div class="row" style="gap:6px">
+            <input id="customHistDays" inputmode="numeric" placeholder="Días (ej. 45)" style="width:110px;padding:7px 10px;font-size:.82rem">
+            <button type="button" class="btn small" id="applyCustomDays">${icon("check", 15)}</button>
+          </div>
         </div>
       </div>
 
-      <div class="card" style="border-color:color-mix(in srgb, var(--accent) 35%, var(--line));background:color-mix(in srgb, var(--accent) 5%, var(--card))">
-        <div class="row between" style="gap:12px;flex-wrap:wrap">
-          <div>
-            <div class="row" style="gap:6px;margin-bottom:2px">
-              <span class="combo-badge" style="background:var(--accent);color:var(--accent-ink)">${icon("chart", 12)} Informes PDF por Semanas</span>
-              <span class="muted" style="font-size:.78rem">· Últimas ${wCount} semanas</span>
+      <div class="pc-grid-2">
+        <div class="bio-card">
+          <div class="row between">
+            <strong>${icon("target", 16)} Balance de Largo Plazo (${wCount} semanas)</strong>
+            <span class="combo-badge" style="background:var(--accent);color:var(--accent-ink)">Déficit Acum: -${r0(ws.total_deficit)} kcal</span>
+          </div>
+          <div class="bio-grid">
+            <div class="bio-item"><div class="lbl">Semanas Activas</div><div class="val">${ws.active_weeks}/${wCount} <small class="muted">(${ws.total_logged_days}d)</small></div></div>
+            <div class="bio-item"><div class="lbl">Grasa Teórica Oxidada</div><div class="val" style="color:var(--accent)">-${ws.est_fat_loss_kg} kg</div></div>
+            <div class="bio-item"><div class="lbl">Evolución de Peso</div><div class="val">${ws.start_weight && ws.end_weight ? `${ws.start_weight} → ${ws.end_weight} kg` : `${weight} kg`}</div></div>
+            <div class="bio-item"><div class="lbl">Cambio de Peso</div><div class="val" style="color:${(ws.weight_change || 0) <= 0 ? "var(--accent)" : "var(--danger)"}">${ws.weight_change !== null ? `${ws.weight_change > 0 ? "+" : ""}${ws.weight_change} kg` : "—"}</div></div>
+          </div>
+        </div>
+
+        <div class="card" style="border-color:color-mix(in srgb, var(--accent) 35%, var(--line));background:color-mix(in srgb, var(--accent) 5%, var(--card))">
+          <div class="row between" style="gap:12px;flex-wrap:wrap">
+            <div>
+              <div class="row" style="gap:6px;margin-bottom:2px">
+                <span class="combo-badge" style="background:var(--accent);color:var(--accent-ink)">${icon("chart", 12)} Informes PDF por Semanas</span>
+                <span class="muted" style="font-size:.78rem">· Últimas ${wCount} semanas</span>
+              </div>
+              <strong style="font-size:1.05rem;display:block;margin:2px 0">Descargar Informe Ejecutivo en PDF</strong>
+              <div class="muted" style="font-size:.84rem">Evolución de déficit, peso medio y pérdida de grasa estimada.</div>
             </div>
-            <strong style="font-size:1.05rem;display:block;margin:2px 0">Descargar Informe Ejecutivo en PDF</strong>
-            <div class="muted" style="font-size:.84rem">Evolución de déficit, peso medio y pérdida de grasa estimada.</div>
-          </div>
-          <div class="row" style="gap:8px;flex-wrap:wrap">
-            <a class="btn primary" href="/api/export/pdf?mode=weeks&weeks=12&date=${state.date}" download style="padding:10px 14px;font-size:.88rem">
-              ${icon("download", 16)} PDF 12 Semanas
-            </a>
-            <a class="btn primary" href="/api/export/pdf?mode=weeks&weeks=52&date=${state.date}" download style="padding:10px 14px;font-size:.88rem">
-              ${icon("download", 16)} PDF 52 Semanas (1 Año)
-            </a>
+            <div class="row" style="gap:8px;flex-wrap:wrap">
+              <a class="btn primary small" href="/api/export/pdf?mode=weeks&weeks=12&date=${state.date}" download>
+                ${icon("download", 15)} PDF 12 Semanas
+              </a>
+              <a class="btn primary small" href="/api/export/pdf?mode=weeks&weeks=52&date=${state.date}" download>
+                ${icon("download", 15)} PDF 52 Semanas
+              </a>
+            </div>
           </div>
         </div>
       </div>
 
-      <div class="seg" style="margin-bottom:14px">
-        ${[7, 30, 90].map((d) => `<button onclick="state.histMode='days';state.histDays=${d};renderProgress()">${d} días</button>`).join("")}
-        <button class="${wCount === 12 ? "on" : ""}" onclick="state.histMode='weeks';state.histWeeks=12;renderProgress()">12 semanas</button>
-        <button class="${wCount === 52 ? "on" : ""}" onclick="state.histMode='weeks';state.histWeeks=52;renderProgress()">52 semanas</button>
-      </div>
+      <div class="pc-grid-2">
+        <div class="card">
+          <div class="muted">Promedio diario (${ws.active_weeks} sem. activas) · ${ws.total_logged_days} día(s) registrados</div>
+          <div class="row between" style="margin:8px 0 12px"><div><span class="big">${r0(a.kcal)}</span> <span class="muted">kcal/día</span></div>
+            ${ws.total_logged_days ? `<div class="chip" style="cursor:default;color:${diff > g.kcal * 0.10 ? "var(--danger)" : "var(--accent)"}">${diff > 0 ? "+" : ""}${r0(diff)} vs objetivo</div>` : ""}</div>
+          ${barChart(series, g.kcal)}
+        </div>
 
-      <div class="card">
-        <div class="muted">Promedio diario en las ${wCount} semanas · ${ws.total_logged_days} día(s) registrados</div>
-        <div class="row between" style="margin:8px 0 12px"><div><span class="big">${r0(a.kcal)}</span> <span class="muted">kcal/día</span></div>
-          ${ws.total_logged_days ? `<div class="chip" style="cursor:default;color:${diff > g.kcal * 0.10 ? "var(--danger)" : "var(--accent)"}">${diff > 0 ? "+" : ""}${r0(diff)} vs objetivo</div>` : ""}</div>
-        ${barChart(series, g.kcal)}
+        <div class="card">
+          <div class="muted" style="margin-bottom:8px">Evolución de Peso en el periodo</div>
+          ${lineChart(wSel)}
+        </div>
       </div>
 
       <div class="card"><div class="donut-row">${donutChart(a.protein, a.carbs, a.fat)}
@@ -2004,29 +2026,38 @@ async function renderProgress() {
           <div><i style="background:var(--c)"></i>Hidratos · <b>${r0(a.carbs)} g</b> · ${share(a.carbs * 4)}%</div>
           <div><i style="background:var(--f)"></i>Grasa · <b>${r0(a.fat)} g</b> · ${share(a.fat * 9)}%</div></div></div></div>
 
-      <h2>${icon("chart", 15)} Desglose Semana por Semana (${wCount} semanas)</h2>
-      ${ws.weeks.slice().reverse().map((w) => `
-        <div class="card" style="padding:12px 14px;margin-bottom:8px;opacity:${w.logged_days || w.avg_weight ? "1" : "0.65"}">
-          <div class="row between">
-            <div>
-              <div class="title" style="font-size:.98rem">${esc(w.label)}</div>
-              <div class="muted" style="font-size:.78rem">
-                ${w.logged_days}/7 días registrados
-                ${w.avg_weight ? ` · <b style="color:var(--p)">Peso medio: ${w.avg_weight} kg</b>` : ""}
-                ${w.weight_diff !== null ? ` <span style="color:${w.weight_diff <= 0 ? "var(--accent)" : "var(--danger)"};font-weight:700">(${w.weight_diff > 0 ? "+" : ""}${w.weight_diff} kg)</span>` : ""}
+      <h2>${icon("chart", 15)} Desglose Semana por Semana (${activeWeeksList.length} con actividad de ${wCount} sem.)</h2>
+      <div class="pc-grid-3">
+        ${activeWeeksList.slice().reverse().map((w) => `
+          <div class="card" style="padding:12px 14px;margin-bottom:8px">
+            <div class="row between">
+              <div>
+                <div class="title" style="font-size:.98rem">${esc(w.label)}</div>
+                <div class="muted" style="font-size:.78rem">
+                  ${w.logged_days}/7 días registrados
+                  ${w.avg_weight ? ` · <b style="color:var(--p)">Peso medio: ${w.avg_weight} kg</b>` : ""}
+                  ${w.weight_diff !== null ? ` <span style="color:${w.weight_diff <= 0 ? "var(--accent)" : "var(--danger)"};font-weight:700">(${w.weight_diff > 0 ? "+" : ""}${w.weight_diff} kg)</span>` : ""}
+                </div>
+              </div>
+              <div class="kcal-tag" style="text-align:right">
+                ${w.logged_days ? `${r0(w.kcal)}<small>kcal/día</small>` : `<span class="muted" style="font-size:.82rem">Sin comidas</span>`}
+                ${w.logged_days ? `<div style="font-size:.74rem;color:${w.avg_deficit >= 0 ? "var(--accent)" : "var(--danger)"}">${w.avg_deficit >= 0 ? "-" : "+"}${r0(Math.abs(w.avg_deficit))} kcal déf.</div>` : ""}
               </div>
             </div>
-            <div class="kcal-tag" style="text-align:right">
-              ${w.logged_days ? `${r0(w.kcal)}<small>kcal/día</small>` : `<span class="muted" style="font-size:.82rem">Sin comidas</span>`}
-              ${w.logged_days ? `<div style="font-size:.74rem;color:${w.avg_deficit >= 0 ? "var(--accent)" : "var(--danger)"}">${w.avg_deficit >= 0 ? "-" : "+"}${r0(Math.abs(w.avg_deficit))} kcal déf.</div>` : ""}
-            </div>
+            ${w.logged_days ? `<div style="margin-top:6px">${macroLine(w)}
+              <div class="bar ${w.kcal > g.kcal * 1.10 ? "over" : ""}"><i style="width:${Math.min(100, w.kcal / g.kcal * 100)}%;background:var(--kcal)"></i></div>
+            </div>` : ""}
           </div>
-          ${w.logged_days ? `<div style="margin-top:6px">${macroLine(w)}
-            <div class="bar ${w.kcal > g.kcal * 1.10 ? "over" : ""}"><i style="width:${Math.min(100, w.kcal / g.kcal * 100)}%;background:var(--kcal)"></i></div>
-          </div>` : ""}
-        </div>
-      `).join("")}
+        `).join("")}
+      </div>
     `;
+    const applyCustomW = () => {
+      const val = Math.round(toNum($("#customHistDays")?.value));
+      if (!val || val < 1 || val > 3650) return toast("Introduce un número de días válido (1-3650)");
+      state.histSinceFirst = false; state.histMode = "days"; state.histDays = val; renderProgress();
+    };
+    $("#applyCustomDays")?.addEventListener("click", applyCustomW);
+    $("#customHistDays")?.addEventListener("keydown", (e) => { if (e.key === "Enter") applyCustomW(); });
     return;
   }
 
