@@ -221,7 +221,13 @@ def is_authed(conn):
     if not is_password_set(conn):
         return True
     tok = get_session_token(conn)
-    return bool(tok) and hmac.compare_digest(request.cookies.get("auth", ""), tok)
+    if not tok:
+        return False
+    cookie_tok = request.cookies.get("auth", "")
+    header_tok = (request.headers.get("X-Session-Token") or "").strip()
+    return (bool(cookie_tok) and hmac.compare_digest(cookie_tok, tok)) or (
+        bool(header_tok) and hmac.compare_digest(header_tok, tok)
+    )
 
 
 def set_auth_cookie(resp, token):
@@ -252,7 +258,12 @@ def auth_status():
     with get_conn() as conn:
         env_pw = get_env_password()
         src = "env" if env_pw else ("db" if get_setting(conn, "pin_hash") else "none")
-        return jsonify(pin_set=is_password_set(conn), authed=is_authed(conn), source=src)
+        pw_set = is_password_set(conn)
+        authed = is_authed(conn)
+        resp = make_response(jsonify(pin_set=pw_set, authed=authed, source=src))
+        if pw_set and authed and not request.cookies.get("auth"):
+            set_auth_cookie(resp, get_session_token(conn))
+        return resp
 
 
 @app.post("/api/auth/login")
@@ -262,8 +273,9 @@ def auth_login():
         if is_password_set(conn) and not verify_app_password(conn, pin):
             time.sleep(1)  # frena la fuerza bruta
             abort(401, "Contraseña o PIN incorrecto")
-        resp = make_response(jsonify(ok=True))
-        return set_auth_cookie(resp, get_session_token(conn)) if is_password_set(conn) else resp
+        tok = get_session_token(conn) if is_password_set(conn) else ""
+        resp = make_response(jsonify(ok=True, token=tok))
+        return set_auth_cookie(resp, tok) if tok else resp
 
 
 @app.post("/api/auth/logout")
@@ -294,7 +306,7 @@ def auth_set_pin():
         token = secrets.token_urlsafe(32)
         set_setting(conn, "pin_hash", hash_pin(new))
         set_setting(conn, "auth_token", token)
-        return set_auth_cookie(make_response(jsonify(ok=True, pin_set=True)), token)
+        return set_auth_cookie(make_response(jsonify(ok=True, pin_set=True, token=token)), token)
 
 
 # ------------------------------------------------------------------- páginas

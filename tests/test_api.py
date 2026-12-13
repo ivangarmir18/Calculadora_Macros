@@ -645,13 +645,19 @@ class ApiTest(unittest.TestCase):
             # Contraseña correcta -> 200 y mantiene sesión con cookie
             ok = self.c.post("/api/auth/login", json={"pin": "MiClaveSegura2026"})
             self.assertEqual(ok.status_code, 200)
+            sess_tok = ok.get_json()["token"]
+            self.assertTrue(bool(sess_tok))
             st2 = self.c.get("/api/auth/status").get_json()
             self.assertTrue(st2["authed"])
             self.assertEqual(self.c.get("/api/settings").status_code, 200)
 
-            # Cerrar sesión limpia la cookie
+            # Cerrar sesión limpia la cookie; pero X-Session-Token sigue autorizando y restaura la cookie
             self.c.post("/api/auth/logout")
             self.assertEqual(self.c.get("/api/settings").status_code, 401)
+            st3 = self.c.get("/api/auth/status", headers={"X-Session-Token": sess_tok}).get_json()
+            self.assertTrue(st3["authed"])
+            self.assertEqual(self.c.get("/api/settings").status_code, 200)
+            self.c.post("/api/auth/logout")
         finally:
             if old is None:
                 os.environ.pop("APP_PASSWORD", None)

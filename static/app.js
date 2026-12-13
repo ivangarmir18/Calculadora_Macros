@@ -59,7 +59,12 @@ const state = {
 
 // ---------------------------------------------------------------------- red
 async function api(method, url, body) {
-  const opt = { method, headers: { "X-App-UI": "1" } };
+  const headers = { "X-App-UI": "1" };
+  try {
+    const sess = localStorage.getItem("macros_session");
+    if (sess) headers["X-Session-Token"] = sess;
+  } catch {}
+  const opt = { method, headers, credentials: "same-origin" };
   if (body instanceof FormData) opt.body = body;
   else if (body !== undefined) { opt.headers["Content-Type"] = "application/json"; opt.body = JSON.stringify(body); }
   let res;
@@ -2593,11 +2598,20 @@ async function renderSettings() {
   };
   $("#pinSave")?.addEventListener("click", async () => {
     const r = await api("POST", "/api/auth/pin", { pin: $("#pin_new").value, current: $("#pin_cur")?.value || "" });
+    try {
+      if (r.pin_set && r.token) localStorage.setItem("macros_session", r.token);
+      else if (!r.pin_set) localStorage.removeItem("macros_session");
+    } catch {}
     toast(r.pin_set ? "Contraseña activada" : "Contraseña quitada", true); renderSettings();
   });
-  $("#pinOff")?.addEventListener("click", async () => { await api("POST", "/api/auth/pin", { pin: "", current: $("#pin_cur").value }); toast("Contraseña quitada", true); renderSettings(); });
+  $("#pinOff")?.addEventListener("click", async () => {
+    await api("POST", "/api/auth/pin", { pin: "", current: $("#pin_cur").value });
+    try { localStorage.removeItem("macros_session"); } catch {}
+    toast("Contraseña quitada", true); renderSettings();
+  });
   $("#btnLogout")?.addEventListener("click", async () => {
     await api("POST", "/api/auth/logout");
+    try { localStorage.removeItem("macros_session"); } catch {}
     toast("Sesión cerrada");
     renderLogin();
   });
@@ -2618,7 +2632,8 @@ function renderLogin() {
     <button class="btn primary block" id="lg">Entrar y recordar sesión</button></div>`;
   const go_ = async () => {
     try {
-      await api("POST", "/api/auth/login", { pin: $("#lp").value });
+      const r = await api("POST", "/api/auth/login", { pin: $("#lp").value });
+      try { if (r.token) localStorage.setItem("macros_session", r.token); } catch {}
       applyLayoutMode();
       buildNav();
       checkCloudSync();
